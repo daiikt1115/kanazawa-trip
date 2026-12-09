@@ -10,7 +10,9 @@ const TRIP = {
   start: '2026-12-17',
   end: '2026-12-20',
   defaultNames: ['凱婷', '詩婷'],
-  defaultRate: 0.21, // 1 日圓 = ? 台幣，出發前請在「花費」頁更新
+  defaultRate: 0.21,
+  // 唯讀分享連結用的 Apps Script 網址（對方打開短連結時從這裡讀行程）
+  shareApi: 'https://script.google.com/macros/s/AKfycbzJqZK7tR_vXbRU692DIneKdCOqgq-RoePSbherdXgho3PJD5mD7ZS0Ixh1FoCu9mr-yg/exec', // 1 日圓 = ? 台幣，出發前請在「花費」頁更新
 
   flights: [
     { label: '去程', no: 'IT294', date: '2026-12-17', from: '高雄', dep: '08:15', to: '小松', arr: '12:15' },

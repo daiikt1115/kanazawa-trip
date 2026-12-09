@@ -16,8 +16,38 @@ const KINDS = {
 };
 const BASE = ['id', 'owner', 'updated', 'deleted', 'json'];  // owner：a = 凱婷、b = 詩婷
 
-function doGet() {
+function doGet(e) {
+  const id = e && e.parameter && e.parameter.v;
+  if (id) {
+    const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('分享');
+    if (!sh) return out({ ok: false, error: '找不到這個分享' });
+    const rows = sh.getDataRange().getValues();
+    for (let i = 1; i < rows.length; i++) if (rows[i][0] === id) return out({ ok: true, data: JSON.parse(rows[i][2]) });
+    return out({ ok: false, error: '找不到這個分享，可能已經失效' });
+  }
   return out({ ok: true, msg: '金澤 2026 同步服務運作中' });
+}
+
+// 唯讀分享：存一份行程快照，回傳短代號
+function publish(req) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName('分享');
+  if (!sh) { sh = ss.insertSheet('分享'); sh.getRange(1, 1, 1, 3).setValues([['id', 'updated', 'json']]); }
+  const rows = sh.getDataRange().getValues();
+  if (req.action === 'unpublish') {
+    for (let i = rows.length - 1; i >= 1; i--) if (rows[i][0] === req.id) sh.deleteRow(i + 1);
+    return { ok: true };
+  }
+  const json = JSON.stringify(req.data || {});
+  if (json.length > 45000) return { ok: false, error: '行程太長，無法分享' };
+  if (req.id) {
+    for (let i = 1; i < rows.length; i++) if (rows[i][0] === req.id) { sh.getRange(i + 1, 2, 1, 2).setValues([[new Date(), json]]); return { ok: true, id: req.id }; }
+  }
+  const chars = 'abcdefghijkmnpqrstuvwxyz23456789';
+  let id = '';
+  for (let i = 0; i < 8; i++) id += chars[Math.floor(Math.random() * chars.length)];
+  sh.appendRow([id, new Date(), json]);
+  return { ok: true, id: id };
 }
 
 function doPost(e) {
@@ -30,6 +60,7 @@ function doPost(e) {
 
   if (req.action === 'ping') return out({ ok: true });
   if (req.action === 'resolve') return out(resolveUrl(req.url));
+  if (req.action === 'publish' || req.action === 'unpublish') return out(publish(req));
   if (req.action !== 'sync' || !KINDS[req.kind]) return out({ ok: false, error: '不支援的動作' });
   if (!req.owner) return out({ ok: false, error: '缺少使用者' });
 

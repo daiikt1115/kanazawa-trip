@@ -128,3 +128,12 @@ textarea { min-height: 70px; }
 .wxic-s { font-size: 18px; }
 .wxwarn { margin-top: 6px; background: #f8ecdc; color: #8a4b12; border-radius: 10px; padding: 6px 10px; font-size: 13px; font-weight: 600; }
 .daycard .badge { flex: none; } .daycard .badge small { white-space: nowrap; } .daycard > div:nth-child(2) { flex: 1; min-width: 0; }
+
+/* move / route */
+.move { color: var(--sub); font-size: 13px; margin: -4px 0 8px 22px; }
+.routemap { height: 55vh; min-height: 300px; border-radius: var(--r); overflow: hidden; margin-bottom: 10px; background: var(--pri-soft); }
+.routemap .empty { padding-top: 40px; }
+.pin { width: 28px; height: 28px; border-radius: 50%; background: var(--pri); color: #fff; font-weight: 700; font-size: 14px; display: grid; place-items: center; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+.lrow .no { width: 26px; height: 26px; border-radius: 50%; background: var(--pri-soft); color: var(--pri); font-size: 13px; font-weight: 700; display: grid; place-items: center; flex: none; }
+a.chip { display: inline-block; }
+.leaflet-popup-content a { color: var(--pri); }

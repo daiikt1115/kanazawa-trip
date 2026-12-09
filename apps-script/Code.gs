@@ -29,6 +29,7 @@ function doPost(e) {
   if (req.code !== code) return out({ ok: false, error: '旅行代碼錯誤' });
 
   if (req.action === 'ping') return out({ ok: true });
+  if (req.action === 'resolve') return out(resolveUrl(req.url));
   if (req.action !== 'sync' || !KINDS[req.kind]) return out({ ok: false, error: '不支援的動作' });
   if (!req.owner) return out({ ok: false, error: '缺少使用者' });
 
@@ -66,6 +67,27 @@ function doPost(e) {
   } finally {
     lock.releaseLock();
   }
+}
+
+// 把 Google 地圖短網址展開成完整網址（裡面有名稱和座標）
+function resolveUrl(url) {
+  if (!/^https:\/\/(maps\.app\.goo\.gl|goo\.gl|(www\.)?google\.[a-z.]+)\//.test(url || '')) return { ok: false, error: '不是 Google 地圖連結' };
+  let u = url;
+  for (let i = 0; i < 6; i++) {
+    const res = UrlFetchApp.fetch(u, { followRedirects: false, muteHttpExceptions: true });
+    const code = res.getResponseCode();
+    const h = res.getAllHeaders();
+    const loc = h['Location'] || h['location'];
+    if (code >= 300 && code < 400 && loc) {
+      u = loc;
+      const c = u.match(/consent\.google\.[^/]+\/.*[?&]continue=([^&]+)/);
+      if (c) u = decodeURIComponent(c[1]);
+      if (/\/maps\/(place|search)\/|[?&]q=|@-?\d+\.\d+,-?\d+\.\d+/.test(u)) break;
+      continue;
+    }
+    break;
+  }
+  return { ok: true, url: u };
 }
 
 function getSheet(k) {

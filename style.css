@@ -148,3 +148,14 @@ a.chip { display: inline-block; }
 .seg button.on { background: var(--pri); color: #fff; border-color: var(--pri); }
 .row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .row3 .btn { padding: 9px 4px; }
+
+/* select-to-delete */
+.selrow { cursor: pointer; }
+.selbox { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--line); flex: none; display: inline-grid; place-items: center; font-size: 13px; color: #fff; margin-right: 8px; vertical-align: -5px; background: #fff; }
+.selbox.on { background: #c0392b; border-color: #c0392b; }
+.delbar { position: fixed; left: 0; right: 0; bottom: calc(58px + var(--safe-b)); display: flex; gap: 8px; padding: 10px 16px; background: rgba(244,241,232,.96); border-top: 1px solid var(--line); z-index: 11; max-width: 560px; margin: 0 auto; }
+.delbar .btn { flex: 1; }
+.delbar .btn.danger { background: #c0392b; color: #fff; }
+.btn[disabled] { opacity: .45; }
+.check span.selbox { flex: none; }
+.glrow { display: grid; grid-template-columns: 1fr; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--line); }

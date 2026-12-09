@@ -1,7 +1,7 @@
 // ===== 金澤旅行資料（預設值）=====
 // App 第一次打開時會複製這份到手機；之後在 App 內的修改存在手機裡。
 // 改完這個檔案後，若要套用到手機：App →「更多」→「重設為預設行程」。
-// who：'both' 兩人、'a' 我、'b' 朋友
+// who：'both' 兩人、'a' 凱婷、'b' 詩婷
 // ll：[緯度, 經度]，分布圖用（大概位置，可在 App 內修正）
 
 const TRIP = {
@@ -9,7 +9,7 @@ const TRIP = {
   title: '金澤・日本',
   start: '2026-12-17',
   end: '2026-12-20',
-  defaultNames: ['我', '朋友'],
+  defaultNames: ['凱婷', '詩婷'],
   defaultRate: 0.21, // 1 日圓 = ? 台幣，出發前請在「花費」頁更新
 
   flights: [
@@ -51,42 +51,22 @@ const TRIP = {
   },
 
   days: [
-    { date: '2026-12-17', title: '抵達・香林坊', items: [
+    { date: '2026-12-17', title: '', items: [
       { place: 'komatsu', time: '12:15', note: 'IT294 抵達' },
-      { name: '機場巴士 → 金澤站西口', place: 'komatsu', note: '1 號乘車處，約 40 分，¥1,400，不收 Suica' },
-      { name: '下飛機先吃東西' },
-      { name: '放行李', place: 'hotel' },
-      { name: '配眼鏡', place: 'owndays' },
-      { name: '晚餐', place: 'jade' }
+      { name: '機場巴士 → 金澤站西口', place: 'komatsu', note: '1 號乘車處，約 40 分，¥1,400，不收 Suica' }
     ]},
-    { date: '2026-12-18', title: '兼六園・美術館', items: [
-      { place: 'kenrokuen', note: '看雪吊' },
-      { place: 'castle' },
-      { place: 'museum', note: '週五開到 20:00，可排傍晚' },
-      { place: 'nagamachi' }
-    ]},
-    { date: '2026-12-19', title: '分開行動・溫泉', items: [
-      { name: '剪頭髮', who: 'b' },
-      { place: 'higashide', who: 'a', time: '9:00', note: '朋友剪頭髮時去' },
-      { place: 'oyama', who: 'a' },
-      { name: '午餐', place: 'daimyo', who: 'a', time: '11:30' },
-      { place: 'tsuchiya', who: 'a' },
-      { name: '一起泡溫泉', place: 'manten' }
-    ]},
-    { date: '2026-12-20', title: '回程', items: [
+    { date: '2026-12-18', title: '', items: [] },
+    { date: '2026-12-19', title: '', items: [] },
+    { date: '2026-12-20', title: '', items: [
       { name: '機場巴士 → 小松機場', place: 'stationW', time: '10:00', note: '金澤站西口，¥1,400 現金' },
       { place: 'komatsu', time: '13:05', note: 'IT295 起飛，15:25 抵達高雄' }
     ]}
   ],
 
-  // 確定要去、日期未定
-  pool: [
-    { place: 'uguisu', note: '週日休 → 12/17–12/19 晚上' },
-    { place: 'plaza', note: '週六日休 → 只能 12/17 或 12/18' },
-    { place: 'mamezara', note: '在金澤城公園內，可配 12/18' },
-    { place: 'fumuroya', note: '金澤站內，可排 12/20 搭巴士前' }
-  ],
+  // 確定要去、日期未定（App 內「待排」）
+  pool: [],
 
+  // 伴手禮／可吃／可能要去 的預設內容（App 內可新增、編輯、刪除）
   extras: {
     souvenir: ['fumuroya'],
     eat: ['morimori', 'lemusee', 'manpuku'],

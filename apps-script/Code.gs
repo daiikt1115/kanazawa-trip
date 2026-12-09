@@ -1,5 +1,5 @@
 /**
- * 金澤 2026 PWA 雲端同步（花費、購物清單）
+ * 金澤 2026 PWA 雲端同步（花費、購物清單，每人各自一份）
  *
  * 設定：專案設定（齒輪）→ 指令碼屬性 → 新增
  *   TRIP_CODE = 你們自己取的旅行代碼（例：kanazawa-1217-xxxx）
@@ -9,12 +9,12 @@
  */
 
 const KINDS = {
-  expenses: { sheet: '花費', extra: ['日期', '類別', '品項', '日圓', '付款人', '分攤'],
-              row: it => [it.date || '', it.cat || '', it.title || '', it.yen || '', it.payer || '', it.split || ''] },
+  expenses: { sheet: '花費', extra: ['日期', '類別', '品項', '日圓'],
+              row: it => [it.date || '', it.cat || '', it.title || '', it.yen || ''] },
   shop:     { sheet: '購物', extra: ['品名', '數量', '預算', '實付', '已買', '幫誰買'],
               row: it => [it.name || '', it.qty || '', it.budget || '', it.actual || '', it.done ? '✓' : '', it.for || ''] }
 };
-const BASE = ['id', 'owner', 'updated', 'deleted', 'json'];
+const BASE = ['id', 'owner', 'updated', 'deleted', 'json'];  // owner：a = 凱婷、b = 詩婷
 
 function doGet() {
   return out({ ok: true, msg: '金澤 2026 同步服務運作中' });
@@ -30,7 +30,7 @@ function doPost(e) {
 
   if (req.action === 'ping') return out({ ok: true });
   if (req.action !== 'sync' || !KINDS[req.kind]) return out({ ok: false, error: '不支援的動作' });
-  if (req.kind === 'shop' && !req.owner) return out({ ok: false, error: '缺少使用者' });
+  if (!req.owner) return out({ ok: false, error: '缺少使用者' });
 
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
@@ -44,15 +44,14 @@ function doPost(e) {
     const appends = [];
     (req.items || []).forEach(it => {
       if (!it || !it.id) return;
-      const owner = req.kind === 'shop' ? req.owner : (it.payer || '');
+      const owner = req.owner;
       const row = [it.id, owner, Number(it.updated) || 0, it.deleted ? 1 : 0, JSON.stringify(it)]
         .concat(it.deleted ? k.extra.map(() => '') : k.row(it));
       const i = index[it.id];
       if (i === undefined) {
         appends.push(row); index[it.id] = -1;
       } else if (i > 0 && (Number(values[i][2]) || 0) < row[2]) {
-        const keepOwner = req.kind === 'shop' ? values[i][1] : row[1];
-        if (req.kind === 'shop' && keepOwner !== req.owner) return; // 不能改別人的購物清單
+        if (values[i][1] !== req.owner) return; // 不能改別人的資料
         sh.getRange(i + 1, 1, 1, row.length).setValues([row]);
         values[i] = row;
       }
@@ -60,7 +59,7 @@ function doPost(e) {
     if (appends.length) sh.getRange(sh.getLastRow() + 1, 1, appends.length, appends[0].length).setValues(appends);
 
     const items = sh.getDataRange().getValues().slice(1)
-      .filter(r => r[0] && (req.kind !== 'shop' || r[1] === req.owner))
+      .filter(r => r[0] && r[1] === req.owner)
       .map(r => { try { return JSON.parse(r[4]); } catch (err) { return null; } })
       .filter(Boolean);
     return out({ ok: true, items: items, t: Date.now() });

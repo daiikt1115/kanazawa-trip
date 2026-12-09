@@ -37,6 +37,7 @@ function seedPlan() {
 }
 let plan = LS.get('plan', null) || seedPlan();
 let names = LS.get('names', TRIP.defaultNames.slice());
+if (names[0] === '我' && names[1] === '朋友') { names = TRIP.defaultNames.slice(); LS.set('names', names); }
 let me = LS.get('me', null);              // 'a' | 'b'
 let rate = LS.get('rate', TRIP.defaultRate);
 let checks = LS.get('checks', null) || TRIP.checklist.map(t => ({ id: uid(), text: t, done: false }));
@@ -45,6 +46,8 @@ const ui = { day: 0, mine: false, edit: false, shopBy: 'store' };
 let shop = LS.get('shop', []);
 let tombs = LS.get('tombs', { expenses: {}, shop: {} });
 let cloud = LS.get('cloud', { url: '', code: '', last: 0 });
+let extras = LS.get('extras', null) || Object.fromEntries(Object.entries(TRIP.extras).map(([k, ids]) => [k, ids.map(p => ({ id: uid(), place: p }))]));
+const saveExtras = () => LS.set('extras', extras);
 
 const savePlan = () => LS.set('plan', plan);
 let myPlaces = LS.get('places', {});
@@ -140,14 +143,14 @@ function wxBadge(date) {
 }
 
 // ---------- 路由 ----------
-const routes = { home, plan: planPage, check: checkPage, map: mapPage, shop: shopPage, stay: stayPage, food: foodPage, money: moneyPage, more: morePage };
+const routes = { home, plan: planPage, check: checkPage, map: mapPage, shop: shopPage, stay: stayPage, food: foodPage, money: moneyPage, more: morePage, list: listPage, places: placesPage };
 function render(keepScroll) {
   const [r, arg] = (location.hash.slice(1) || 'home').split('/');
   const fn = routes[r] || home;
   $('#app').innerHTML = fn(arg);
   document.querySelectorAll('.tabbar a').forEach(a => {
     const tab = a.dataset.tab;
-    const map = { check: 'home', stay: 'home', food: 'home', map: 'home' };
+    const map = { check: 'home', stay: 'home', food: 'home', map: 'home', list: 'more', places: 'more' };
     a.classList.toggle('on', tab === (map[r] || r || 'home'));
   });
   if (keepScroll !== true) window.scrollTo(0, 0);
@@ -525,35 +528,19 @@ function foodPage() {
     </div>`).join('')}`;
 }
 
-// ---------- 花費 ----------
-function shares(e) {
-  // 回傳 {a: 應負擔, b: 應負擔}
-  if (e.split === 'a') return { a: e.yen, b: 0 };
-  if (e.split === 'b') return { a: 0, b: e.yen };
-  return { a: e.yen / 2, b: e.yen / 2 };
-}
-function settlement() {
-  const bal = { a: 0, b: 0 }; // 正數 = 別人欠他
-  expenses.forEach(e => { const s = shares(e); bal[e.payer] += e.yen; bal.a -= s.a; bal.b -= s.b; });
-  return bal;
-}
+// ---------- 花費（個人記帳）----------
 const CATS = ['餐飲', '交通', '購物', '門票', '住宿', '其他'];
 function moneyPage() {
   const total = expenses.reduce((s, e) => s + e.yen, 0);
-  const bal = settlement();
-  const myShare = me ? expenses.reduce((s, e) => s + shares(e)[me], 0) : null;
-  let settleTxt = '目前兩邊打平';
-  if (Math.abs(bal.a) >= 1) settleTxt = bal.a > 0 ? `${names[1]} 要給 ${names[0]} ${yen(bal.a)}（約 ${twd(bal.a * rate)}）` : `${names[0]} 要給 ${names[1]} ${yen(-bal.a)}（約 ${twd(-bal.a * rate)}）`;
   const byDate = {};
   expenses.slice().sort((x, y) => (y.date + y.id).localeCompare(x.date + x.id)).forEach(e => (byDate[e.date] = byDate[e.date] || []).push(e));
   const byCat = CATS.map(c => [c, expenses.filter(e => e.cat === c).reduce((s, e) => s + e.yen, 0)]).filter(([, v]) => v);
   return `${syncBadge()}
   <div class="card">
-    <div class="sub">總花費（兩人）</div>
+    <div class="sub">${me ? esc(whoName(me)) + '的' : '我的'}總花費</div>
     <div class="big">${yen(total)}</div>
-    <div class="sub">約 ${twd(total * rate)}${myShare != null ? `　・${esc(names[me === 'a' ? 0 : 1])}負擔 ${yen(myShare)}（${twd(myShare * rate)}）` : ''}</div>
+    <div class="sub">約 ${twd(total * rate)}</div>
     ${byCat.length ? `<div class="meta">${byCat.map(([c, v]) => `${c} ${yen(v)}`).join('　')}</div>` : ''}
-    ${expenses.length ? `<div class="settle">💱 ${settleTxt}</div>` : ''}
   </div>
   <div class="card">
     <h3>日圓 ⇄ 台幣</h3>
@@ -569,14 +556,14 @@ function moneyPage() {
     <h2>${md(d)}（${wd(d)}）<span class="sub">　${yen(list.reduce((s, e) => s + e.yen, 0))}</span></h2>
     <div class="card">${list.map(e => `
       <div class="exp" data-act="expedit" data-id="${e.id}">
-        <div><div>${esc(e.title || e.cat)}</div><div class="meta">${esc(e.cat)}・${esc(whoName(e.payer))}付・${e.split === 'even' ? '平分' : '算' + esc(whoName(e.split))}</div></div>
+        <div><div>${esc(e.title || e.cat)}</div><div class="meta">${esc(e.cat)}</div></div>
         <div class="r"><b>${yen(e.yen)}</b><div class="meta">${twd(e.yen * rate)}</div></div>
       </div>`).join('')}</div>`).join('') : '<div class="empty" style="margin-top:12px">還沒有記帳</div>'}`;
 }
 function expForm(e) {
   const isNew = !e;
   const t = todayStr();
-  e = e || { id: uid(), date: t >= TRIP.start && t <= TRIP.end ? t : TRIP.start, cat: '餐飲', title: '', yen: '', payer: me || 'a', split: 'even' };
+  e = e || { id: uid(), date: t >= TRIP.start && t <= TRIP.end ? t : TRIP.start, cat: '餐飲', title: '', yen: '' };
   const dayOpts = plan.days.map(d => `<option value="${d.date}" ${e.date === d.date ? 'selected' : ''}>${md(d.date)}（${wd(d.date)}）</option>`).join('')
     + (plan.days.some(d => d.date === e.date) ? '' : `<option value="${e.date}" selected>${md(e.date)}</option>`);
   openModal(isNew ? '記一筆' : '編輯花費', `
@@ -586,13 +573,6 @@ function expForm(e) {
     <div class="row2">
       <div><label>日期</label><select id="e-date">${dayOpts}</select></div>
       <div><label>類別</label><select id="e-cat">${CATS.map(c => `<option ${e.cat === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
-    </div>
-    <div class="row2">
-      <div><label>誰付的</label><select id="e-payer"><option value="a" ${e.payer === 'a' ? 'selected' : ''}>${esc(names[0])}</option><option value="b" ${e.payer === 'b' ? 'selected' : ''}>${esc(names[1])}</option></select></div>
-      <div><label>分攤</label><select id="e-split">
-        <option value="even" ${e.split === 'even' ? 'selected' : ''}>兩人平分</option>
-        <option value="a" ${e.split === 'a' ? 'selected' : ''}>全算${esc(names[0])}</option>
-        <option value="b" ${e.split === 'b' ? 'selected' : ''}>全算${esc(names[1])}</option></select></div>
     </div>
     <div class="btns">
       ${isNew ? '<button class="btn ghost" data-close>取消</button>' : '<button class="btn danger" id="e-del">刪除</button>'}
@@ -604,7 +584,7 @@ function expForm(e) {
   $('#e-save').onclick = () => {
     const v = +$('#e-yen').value;
     if (!v || v <= 0) { toast('請輸入金額'); return; }
-    const out = { ...e, yen: v, title: $('#e-title').value.trim(), date: $('#e-date').value, cat: $('#e-cat').value, payer: $('#e-payer').value, split: $('#e-split').value, updated: Date.now() };
+    const out = { ...e, yen: v, title: $('#e-title').value.trim(), date: $('#e-date').value, cat: $('#e-cat').value, updated: Date.now() };
     const i = expenses.findIndex(x => x.id === out.id);
     if (i >= 0) expenses[i] = out; else expenses.push(out);
     saveExp(); closeModal(); render();
@@ -772,7 +752,7 @@ function syncBadge() {
 }
 
 // ---------- 備份全部資料 ----------
-const BACKUP_KEYS = ['plan', 'names', 'me', 'rate', 'checks', 'expenses', 'shop', 'places', 'transport', 'tombs', 'cloud'];
+const BACKUP_KEYS = ['plan', 'names', 'me', 'rate', 'checks', 'expenses', 'shop', 'places', 'transport', 'tombs', 'cloud', 'extras'];
 async function shareFile(data, fname, title) {
   try {
     const file = new File([data], fname, { type: 'application/json' });
@@ -818,65 +798,107 @@ function restoreAll(obj) {
 }
 
 // ---------- 更多 ----------
-function extraList(keys, canAdd) {
-  return keys.map(k => {
-    const p = P(k); const pd = plannedDay(k);
-    return `<div class="lrow"><div class="body"><div><b>${esc(p.name)}</b>${pd ? `<span class="tag">${pd}</span>` : ''}</div>${placeMeta({ place: k })}</div>
-      ${canAdd && !pd ? `<button class="btn ghost sm" data-act="topool" data-k="${k}">加入待排</button>` : ''}
-      <a class="btn ghost sm" href="${placeHref(p)}" target="_blank" rel="noopener">地圖</a></div>`;
-  }).join('');
+const LISTS = { souvenir: '🎁 伴手禮', eat: '🍽️ 可吃', maybe: '🤔 可能要去' };
+const exName = x => x.name || (P(x.place) || {}).name || '（未命名）';
+const exNote = x => x.note || (P(x.place) || {}).note || '';
+function exStatus(x) {
+  if (x.place) return plannedDay(x.place);
+  for (let i = 0; i < plan.days.length; i++) if (plan.days[i].items.some(it => !it.place && it.name === x.name)) return `DAY ${i + 1}`;
+  return plan.pool.some(it => !it.place && it.name === x.name) ? '待排' : '';
+}
+function listPage(key) {
+  if (!LISTS[key]) key = 'souvenir';
+  const list = extras[key] || [];
+  return `
+  <a class="back" href="#more">‹ 更多</a>
+  <h2 style="margin-top:0">${LISTS[key]}</h2>
+  <div class="card">${list.map(x => {
+    const st = exStatus(x);
+    return `<div class="lrow"><div class="body" data-act="exedit" data-k="${key}" data-id="${x.id}" style="cursor:pointer"><div><b>${esc(exName(x))}</b>${st ? `<span class="tag">${st === '待排' ? '已在待排' : '已排 ' + st}</span>` : ''}</div>${exNote(x) ? `<div class="meta">${esc(exNote(x))}</div>` : ''}</div>
+      ${st ? '' : `<button class="btn ghost sm" data-act="topool" data-k="${key}" data-id="${x.id}">加入待排</button>`}</div>`;
+  }).join('') || '<div class="empty">還沒有項目</div>'}</div>
+  <button class="btn block" data-act="exadd" data-k="${key}">＋ 新增</button>
+  <div class="sub" style="text-align:center;margin-top:8px">點名稱可以編輯或刪除</div>`;
+}
+function exForm(key, x) {
+  const isNew = !x;
+  x = x || { id: uid() };
+  const placeOpts = Object.entries(allPlaces()).filter(([, p]) => p.cat !== 'transport').map(([k, p]) => `<option value="${k}" ${x.place === k ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+  openModal(isNew ? '新增到' + LISTS[key].slice(2) : '編輯', `
+    <label>名稱（選了地點可留空）</label><input id="x-name" value="${esc(x.name || '')}" placeholder="例：金箔冰淇淋">
+    <label>地點（可不選）</label><select id="x-place"><option value="">（無）</option>${placeOpts}</select>
+    <label>備註</label><input id="x-note" value="${esc(x.note || '')}" placeholder="例：朋友推薦">
+    <div class="btns">
+      ${isNew ? '<button class="btn ghost" data-close>取消</button>' : '<button class="btn danger" id="x-del">刪除</button>'}
+      <button class="btn" id="x-save">儲存</button>
+    </div>`);
+  if (isNew) setTimeout(() => $('#x-name').focus(), 50);
+  $('#x-save').onclick = () => {
+    const out = { id: x.id, name: $('#x-name').value.trim(), place: $('#x-place').value, note: $('#x-note').value.trim() };
+    if (!out.name && !out.place) { toast('請填名稱或選地點'); return; }
+    ['name', 'place', 'note'].forEach(k => { if (!out[k]) delete out[k]; });
+    const l = extras[key] = extras[key] || [];
+    const i = l.findIndex(y => y.id === out.id);
+    if (i >= 0) l[i] = out; else l.push(out);
+    saveExtras(); closeModal(); render(true);
+  };
+  const d = $('#x-del'); if (d) d.onclick = () => { if (confirm(`刪除「${exName(x)}」？`)) { extras[key] = extras[key].filter(y => y.id !== x.id); saveExtras(); closeModal(); render(true); } };
+}
+function placesPage() {
+  return `
+  <a class="back" href="#more">‹ 更多</a>
+  <h2 style="margin-top:0">📍 地點管理</h2>
+  <div class="sub" style="margin:0 4px 10px">新增自己的地點、貼 Google 地圖連結，或修正原本地點的資料和座標。</div>
+  <button class="btn block" data-act="placeadd" style="margin-bottom:12px">＋ 新增地點</button>
+  <div class="card">${Object.entries(allPlaces()).filter(([, p]) => p.cat !== 'transport').map(([k, p]) => `
+    <div class="lrow"><div class="body"><div>${esc(p.name)}${k.startsWith('my_') ? '<span class="tag">自訂</span>' : (myPlaces[k] ? '<span class="tag">已修改</span>' : '')}</div>
+      <div class="meta">${PCATS[p.cat] || ''}${p.ll ? '' : '・<span class="warn">無座標</span>'}${p.link ? '・有 Google 連結' : ''}</div></div>
+      <button class="btn ghost sm" data-act="placeedit" data-id="${k}">編輯</button></div>`).join('')}</div>`;
+}
+function cloudLine() {
+  let st = '☁ 尚未設定雲端同步';
+  if (cloud.url && cloud.code) {
+    const d = cloud.last ? new Date(cloud.last) : null;
+    st = syncErr ? `<span class="warn">☁ 同步失敗</span>` : '☁ ' + (d ? `已同步 ${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '尚未同步');
+  }
+  return `<div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span class="sub">${st}</span><button class="btn ghost sm" data-act="cloudform">雲端同步設定</button></div>`;
+}
+function cloudForm() {
+  openModal('雲端同步設定', `
+    <div class="sub">花費和購物清單各自一份，存在 Google 試算表。從桌面圖示、Safari、LINE 打開都會是同一份。</div>
+    <label>Apps Script 網址</label><input id="c-url" value="${esc(cloud.url)}" placeholder="https://script.google.com/macros/s/…/exec">
+    <label>旅行代碼</label><input id="c-code" value="${esc(cloud.code)}" placeholder="和 Apps Script 裡設定的一樣">
+    ${cloud.url ? '<div class="sub" style="margin-top:6px">兩格都清空再儲存，就會關閉雲端同步。</div>' : ''}
+    <div class="btns">
+      ${cloud.url ? '<button class="btn ghost" data-act="syncnow">立即同步</button>' : '<button class="btn ghost" data-close>取消</button>'}
+      <button class="btn" data-act="cloudsave">儲存並測試</button>
+    </div>`);
 }
 function morePage() {
   return `
-  <h2 style="margin-top:0">🎁 伴手禮</h2><div class="card">${extraList(TRIP.extras.souvenir, true)}</div>
-  <h2>🍽️ 可吃</h2><div class="card">${extraList(TRIP.extras.eat, true)}</div>
-  <h2>🤔 可能要去</h2><div class="card">${extraList(TRIP.extras.maybe, true)}</div>
-
-  <h2>📍 地點管理</h2>
-  <div class="card">
-    <div class="sub">新增自己的地點、貼 Google 地圖連結，或修正原本地點的資料和座標。</div>
-    <button class="btn block" data-act="placeadd">＋ 新增地點</button>
-    ${Object.entries(allPlaces()).filter(([, p]) => p.cat !== 'transport').map(([k, p]) => `
-      <div class="lrow"><div class="body"><div>${esc(p.name)}${k.startsWith('my_') ? '<span class="tag">自訂</span>' : (myPlaces[k] ? '<span class="tag">已修改</span>' : '')}</div>
-        <div class="meta">${PCATS[p.cat] || ''}${p.ll ? '' : '・<span class="warn">無座標</span>'}${p.link ? '・有 Google 連結' : ''}</div></div>
-        <button class="btn ghost sm" data-act="placeedit" data-id="${k}">編輯</button></div>`).join('')}
+  <h2 style="margin-top:0">更多</h2>
+  <div class="grid4">
+    <a href="#list/souvenir"><span>🎁</span>伴手禮</a>
+    <a href="#list/eat"><span>🍽️</span>可吃</a>
+    <a href="#list/maybe"><span>🤔</span>可能要去</a>
+    <a href="#places"><span>📍</span>地點管理</a>
   </div>
-
-  <h2>⚙️ 設定</h2>
   <div class="card">
-    <div class="row2">
-      <div><label>名字 1</label><input id="s-n0" value="${esc(names[0])}"></div>
-      <div><label>名字 2</label><input id="s-n1" value="${esc(names[1])}"></div>
+    <label style="margin-top:0">這支手機是誰的</label>
+    <div class="seg"><button class="${me === 'a' ? 'on' : ''}" data-act="setme" data-w="a">${esc(names[0])}</button><button class="${me === 'b' ? 'on' : ''}" data-act="setme" data-w="b">${esc(names[1])}</button></div>
+    <label>名字</label>
+    <div class="row2"><input id="s-n0" value="${esc(names[0])}"><input id="s-n1" value="${esc(names[1])}"></div>
+  </div>
+  <div class="card">
+    <div class="row3">
+      <button class="btn ghost sm" data-act="backup">備份全部資料</button>
+      <button class="btn ghost sm" data-act="export">分享／下載行程</button>
+      <button class="btn ghost sm" data-act="import">還原／匯入</button>
     </div>
-    <label>這支手機是誰的</label>
-    <select id="s-me"><option value="a" ${me === 'a' ? 'selected' : ''}>${esc(names[0])}</option><option value="b" ${me === 'b' ? 'selected' : ''}>${esc(names[1])}</option></select>
-    <button class="btn block" data-act="savesettings">儲存設定</button>
-  </div>
-
-  <h2>☁ 雲端同步（花費、購物清單）</h2>
-  <div class="card">
-    <div class="sub">設定後，花費兩人共用、購物清單各自一份，都存在你的 Google 試算表。從桌面圖示、Safari、LINE 打開都會是同一份。</div>
-    <label>Apps Script 網址</label><input id="c-url" value="${esc(cloud.url)}" placeholder="https://script.google.com/macros/s/…/exec">
-    <label>旅行代碼</label><input id="c-code" value="${esc(cloud.code)}" placeholder="和 Apps Script 裡設定的一樣">
-    <button class="btn block" data-act="cloudsave">儲存並測試</button>
-    ${cloud.url ? syncBadge() : ''}
-  </div>
-
-  <h2>💾 備份全部資料</h2>
-  <div class="card">
-    <div class="sub">把這個入口的所有資料（行程、花費、購物、清單、地點）存成一個檔案。要清資料、換入口或換手機前先備份，之後在「匯入」選這個檔案還原。</div>
-    <button class="btn block" data-act="backup">備份全部資料</button>
-    <button class="btn ghost block" data-act="import">還原備份／匯入行程</button>
-  </div>
-
-  <h2>📤 行程分享</h2>
-  <div class="card">
-    <div class="sub">把你的行程傳給朋友：按「分享／下載行程」，用 LINE 傳檔案給他，他在這裡按「匯入行程」。</div>
-    <button class="btn block" data-act="export">分享／下載行程</button>
-    <button class="btn ghost block" data-act="import">匯入行程</button>
     <input type="file" id="imp-file" accept=".json,application/json" class="hidden">
-    <button class="btn danger block" data-act="reset">重設為預設行程（trip.js）</button>
   </div>
+  ${cloudLine()}
+  <div class="card"><button class="btn danger block" style="margin-top:0" data-act="reset">重設為預設行程</button></div>
   <div class="sub" style="text-align:center;margin-top:16px">金澤 2026・請一律從桌面圖示打開</div>`;
 }
 
@@ -954,11 +976,11 @@ document.addEventListener('click', e => {
     case 'backup': backupAll(); break;
     case 'cloudsave': {
       const url = $('#c-url').value.trim(), code = $('#c-code').value.trim();
-      if (!url && !code) { cloud = { url: '', code: '', last: 0 }; LS.set('cloud', cloud); toast('已關閉雲端同步'); render(true); break; }
+      if (!url && !code) { cloud = { url: '', code: '', last: 0 }; LS.set('cloud', cloud); closeModal(); toast('已關閉雲端同步'); render(true); break; }
       if (!/^https:\/\/script\.google(usercontent)?\.com\//.test(url)) { toast('網址格式不對，應該是 https://script.google.com/… 開頭'); break; }
       if (!code) { toast('請填旅行代碼'); break; }
       toast('測試連線中…');
-      callCloud({ action: 'ping' }, url, code).then(() => { cloud = { url, code, last: 0 }; LS.set('cloud', cloud); toast('連線成功，開始同步'); syncNow(true); })
+      callCloud({ action: 'ping' }, url, code).then(() => { cloud = { url, code, last: 0 }; LS.set('cloud', cloud); closeModal(); toast('連線成功，開始同步'); syncNow(true); })
         .catch(err => toast('連線失敗：' + (err.message || err)));
       break;
     }
@@ -977,7 +999,17 @@ document.addEventListener('click', e => {
     }
     case 'expadd': expForm(); break;
     case 'expedit': expForm(expenses.find(x => x.id === el.dataset.id)); break;
-    case 'topool': plan.pool.push({ id: uid(), who: 'both', place: el.dataset.k }); savePlan(); toast('已加入待排'); render(); break;
+    case 'topool': {
+      const x = (extras[el.dataset.k] || []).find(y => y.id === el.dataset.id); if (!x) break;
+      const it = { id: uid(), who: 'both' };
+      if (x.place) it.place = x.place; else it.name = x.name;
+      if (x.note) it.note = x.note;
+      plan.pool.push(it); savePlan(); toast('已加入待排'); render(true); break;
+    }
+    case 'exadd': exForm(el.dataset.k); break;
+    case 'exedit': exForm(el.dataset.k, (extras[el.dataset.k] || []).find(y => y.id === el.dataset.id)); break;
+    case 'cloudform': cloudForm(); break;
+    case 'setme': me = el.dataset.w; LS.set('me', me); toast(`這支手機是 ${whoName(me)} 的`); scheduleSync(); render(true); break;
     case 'savesettings':
       names = [$('#s-n0').value.trim() || TRIP.defaultNames[0], $('#s-n1').value.trim() || TRIP.defaultNames[1]];
       me = $('#s-me').value; LS.set('names', names); LS.set('me', me); toast('已儲存'); render(); break;
@@ -990,6 +1022,10 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => {
   const el = e.target;
+  if (el.id === 's-n0' || el.id === 's-n1') {
+    names = [$('#s-n0').value.trim() || TRIP.defaultNames[0], $('#s-n1').value.trim() || TRIP.defaultNames[1]];
+    LS.set('names', names); toast('名字已儲存'); render(true); return;
+  }
   if (el.dataset.act === 'move' && el.value !== '') {
     const from = listOf(el.dataset.w), i = +el.dataset.i;
     const [it] = from.splice(i, 1);

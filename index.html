@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#7a8b5c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="金澤 2026">
+<title>金澤 2026</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="app"></main>
+
+<nav class="tabbar">
+  <a href="#home" data-tab="home"><span>⌂</span>首頁</a>
+  <a href="#plan" data-tab="plan"><span>☰</span>行程</a>
+  <a href="#shop" data-tab="shop"><span>☑</span>購物</a>
+  <a href="#money" data-tab="money"><span>¥</span>花費</a>
+  <a href="#more" data-tab="more"><span>⋯</span>更多</a>
+</nav>
+
+<div id="modal" class="modal hidden">
+  <div class="sheet">
+    <h3 id="modal-title"></h3>
+    <div id="modal-body"></div>
+  </div>
+</div>
+
+<script src="trip.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

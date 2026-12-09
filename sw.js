@@ -1,5 +1,5 @@
 // 改了任何檔案後，把版本號 +1，手機才會更新快取
-const VERSION = 'kz-v10';
+const VERSION = 'kz-v12';
 const FILES = ['./', './index.html', './style.css', './app.js', './trip.js', './manifest.json', './icons/icon-192.png', './icons/icon-512.png'];
 
 // 安裝新版時一律向伺服器拿最新檔案（不用手機瀏覽器的舊快取）

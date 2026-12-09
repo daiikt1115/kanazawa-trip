@@ -159,3 +159,7 @@ a.chip { display: inline-block; }
 .btn[disabled] { opacity: .45; }
 .check span.selbox { flex: none; }
 .glrow { display: grid; grid-template-columns: 1fr; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.tap { cursor: pointer; }
+.pinfo { background: #f8f7f0; border-radius: 12px; padding: 8px 10px; margin-top: 6px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.sublink { text-align: center; margin-top: 12px; font-size: 13px; }
+.viewbar { background: var(--pri-soft); color: var(--pri); border-radius: 12px; padding: 10px 14px; margin-bottom: 12px; font-weight: 600; font-size: 14px; }

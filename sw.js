@@ -1,13 +1,16 @@
 // 改了任何檔案後，把版本號 +1，手機才會更新快取
-const VERSION = 'kz-v6';
+const VERSION = 'kz-v7';
 const FILES = ['./', './index.html', './style.css', './app.js', './trip.js', './manifest.json', './icons/icon-192.png', './icons/icon-512.png'];
 
 // 安裝新版時一律向伺服器拿最新檔案（不用手機瀏覽器的舊快取）
+// 改了任何檔案後記得把 VERSION +1
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION)
-    .then(c => c.addAll(FILES.map(u => new Request(u, { cache: 'reload' }))))
-    .then(() => self.skipWaiting()));
+    .then(c => c.addAll(FILES.map(u => new Request(u, { cache: 'reload' })))));
 });
+
+// App 上按「更新」才切換到新版
+self.addEventListener('message', e => { if (e.data === 'skip') self.skipWaiting(); });
 
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim()));

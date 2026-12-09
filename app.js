@@ -43,6 +43,8 @@ let checks = LS.get('checks', null) || TRIP.checklist.map(t => ({ id: uid(), tex
 let expenses = LS.get('expenses', []);
 const ui = { day: 0, mine: false, edit: false, shopBy: 'store' };
 let shop = LS.get('shop', []);
+let tombs = LS.get('tombs', { expenses: {}, shop: {} });
+let cloud = LS.get('cloud', { url: '', code: '', last: 0 });
 
 const savePlan = () => LS.set('plan', plan);
 let myPlaces = LS.get('places', {});
@@ -138,14 +140,14 @@ function wxBadge(date) {
 }
 
 // ---------- 路由 ----------
-const routes = { home, plan: planPage, check: checkPage, map: mapPage, shop: shopPage, route: routePage, stay: stayPage, food: foodPage, money: moneyPage, more: morePage };
+const routes = { home, plan: planPage, check: checkPage, map: mapPage, shop: shopPage, stay: stayPage, food: foodPage, money: moneyPage, more: morePage };
 function render(keepScroll) {
   const [r, arg] = (location.hash.slice(1) || 'home').split('/');
   const fn = routes[r] || home;
   $('#app').innerHTML = fn(arg);
   document.querySelectorAll('.tabbar a').forEach(a => {
     const tab = a.dataset.tab;
-    const map = { check: 'home', stay: 'home', food: 'home', map: 'home', route: 'plan' };
+    const map = { check: 'home', stay: 'home', food: 'home', map: 'home' };
     a.classList.toggle('on', tab === (map[r] || r || 'home'));
   });
   if (keepScroll !== true) window.scrollTo(0, 0);
@@ -244,7 +246,7 @@ function planPage(arg) {
     <button class="${isPool ? 'on' : ''}" data-day="pool">待排<br><small>${plan.pool.length} 項</small></button>
   </div>
   <div class="toolbar">
-    ${isPool ? '' : `<a class="chip" href="#route/${ui.day}">🗺 分布圖</a>`}
+    ${isPool ? '' : (() => { const g = gmapsRoute(routeItems(ui.day)); return g ? `<a class="chip" href="${g}" target="_blank" rel="noopener">🗺 Google 地圖路線</a>` : ''; })()}
     <button class="chip ${ui.mine ? 'on' : ''}" data-act="mine">${ui.mine ? '只看我的' : '全部'}</button>
     <button class="chip ${ui.edit ? 'on' : ''}" data-act="editmode">${ui.edit ? '完成' : '✎ 編輯'}</button>
   </div>
@@ -338,7 +340,7 @@ function placeForm(id, after, cancel) {
     <label>名稱</label><input id="p-name" value="${esc(p.name)}" placeholder="例：近江町市場">
     <label>類別</label><select id="p-cat">${Object.entries(PCATS).map(([k, v]) => `<option value="${k}" ${p.cat === k ? 'selected' : ''}>${v}</option>`).join('')}${p.cat === 'transport' ? '<option value="transport" selected>交通</option>' : ''}</select>
     <label>Google 地圖連結（貼上分享連結）</label><input id="p-link" value="${esc(p.link || '')}" placeholder="https://maps.app.goo.gl/…">
-    <label>座標（緯度, 經度）<span class="sub">　分布圖用，連結裡有座標會自動抓</span></label>
+    <label>座標（緯度, 經度）<span class="sub">　路線更準，連結裡有座標會自動抓</span></label>
     <input id="p-ll" value="${p.ll ? p.ll.join(', ') : ''}" placeholder="36.5624, 136.6626">
     <div class="sub" style="margin-top:4px">都不填的話，儲存後會用地址或名稱自動查大概位置。</div>
     <label>地址</label><input id="p-addr" value="${esc(p.addr || '')}" placeholder="例：上近江町 50">
@@ -376,62 +378,21 @@ function placeForm(id, after, cancel) {
   };
 }
 
-// ---------- 分布圖 ----------
-let leafletP = null;
-function loadLeaflet() {
-  if (window.L) return Promise.resolve();
-  if (leafletP) return leafletP;
-  leafletP = new Promise((ok, ng) => {
-    const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css'; document.head.appendChild(css);
-    const js = document.createElement('script'); js.src = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js';
-    js.onload = ok; js.onerror = () => { leafletP = null; ng(); }; document.head.appendChild(js);
-  });
-  return leafletP;
-}
+// ---------- Google 地圖路線 ----------
 function routeItems(di) {
   return plan.days[di].items.filter(it => !ui.mine || !me || !it.who || it.who === 'both' || it.who === me);
 }
 function gmapsRoute(items) {
-  const pts = items.map(it => { const ll = itemLL(it); const p = P(it.place); return ll ? ll.join(',') : (p ? (p.q || p.name) : itemQuery(it)); }).filter(Boolean);
-  if (pts.length < 2) return pts.length ? mapUrl(pts[0]) : '';
-  const wp = pts.slice(1, -1).slice(0, 9);
-  return 'https://www.google.com/maps/dir/?api=1&travelmode=walking&origin=' + encodeURIComponent(pts[0]) + '&destination=' + encodeURIComponent(pts[pts.length - 1]) + (wp.length ? '&waypoints=' + encodeURIComponent(wp.join('|')) : '');
-}
-function routePage(arg) {
-  const di = Math.min(+arg || 0, plan.days.length - 1);
-  ui.day = di;
-  const d = plan.days[di];
-  const items = routeItems(di);
-  const g = gmapsRoute(items);
-  setTimeout(() => drawRoute(di), 0);
-  return `
-  <a class="back" href="#plan/${di}">‹ 回行程</a>
-  <div class="tabs">${plan.days.map((dd, i) => `<a class="chip ${i === di ? 'on' : ''}" href="#route/${i}">DAY ${i + 1}</a>`).join('')}</div>
-  <div id="routemap" class="routemap"><div class="empty">${navigator.onLine ? '地圖載入中…' : '沒有網路，地圖無法顯示'}</div></div>
-  ${g ? `<a class="btn block" href="${g}" target="_blank" rel="noopener">用 Google 地圖開路線（步行）</a>` : ''}
-  <h2>${esc(d.title || '')}${ui.mine ? '<span class="sub">　只看我的</span>' : ''}</h2>
-  <div class="card">${items.map((it, i) => {
-    const ll = itemLL(it);
-    return `<div>${moveHTML(it.move)}</div><div class="lrow"><div class="no">${i + 1}</div><div class="body"><div>${it.time ? `<span class="time">${esc(it.time)}</span>` : ''}${esc(itemName(it))}</div>
-      ${ll ? '' : `<div class="meta"><span class="warn">沒有座標，沒標在地圖上</span>${it.place ? `　<a href="#" data-act="placeedit" data-id="${it.place}">補座標</a>` : ''}</div>`}</div></div>`;
-  }).join('') || '<div class="empty">這天沒有行程</div>'}</div>`;
-}
-async function drawRoute(di) {
-  const box = $('#routemap'); if (!box) return;
-  try { await loadLeaflet(); } catch (e) { box.innerHTML = '<div class="empty">地圖載入失敗（需要網路）</div>'; return; }
-  if (!$('#routemap')) return;
-  box.innerHTML = '';
-  const pts = routeItems(di).map((it, i) => ({ it, n: i + 1, ll: itemLL(it) })).filter(x => x.ll);
-  const map = L.map(box, { zoomControl: true, attributionControl: true });
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', { maxZoom: 19, attribution: '© OpenStreetMap © CARTO' }).addTo(map);
-  if (!pts.length) { map.setView([36.5665, 136.6560], 14); return; }
-  const lls = pts.map(x => x.ll);
-  L.polyline(lls, { color: getComputedStyle(document.documentElement).getPropertyValue('--pri').trim() || '#7a8b5c', weight: 3, opacity: .7, dashArray: '6 6' }).addTo(map);
-  pts.forEach(x => {
-    const icon = L.divIcon({ className: '', html: `<div class="pin">${x.n}</div>`, iconSize: [28, 28], iconAnchor: [14, 14] });
-    L.marker(x.ll, { icon }).addTo(map).bindPopup(`<b>${x.n}. ${esc(itemName(x.it))}</b>${x.it.time ? '<br>' + esc(x.it.time) : ''}<br><a href="${itemHref(x.it)}" target="_blank" rel="noopener">Google 地圖</a>`);
+  const pts = [];
+  items.forEach(it => {
+    const ll = itemLL(it), p = P(it.place);
+    const v = ll ? ll.join(',') : (p ? (p.q || p.name) : itemQuery(it));
+    if (v && v !== pts[pts.length - 1]) pts.push(v);
   });
-  if (lls.length === 1) map.setView(lls[0], 15); else map.fitBounds(lls, { padding: [30, 30] });
+  if (!pts.length) return '';
+  if (pts.length === 1) return mapUrl(pts[0]);
+  const wp = pts.slice(1, -1).slice(0, 8);
+  return 'https://www.google.com/maps/dir/?api=1&origin=' + encodeURIComponent(pts[0]) + '&destination=' + encodeURIComponent(pts[pts.length - 1]) + (wp.length ? '&waypoints=' + encodeURIComponent(wp.join('|')) : '');
 }
 
 // ---------- 出發前確認 ----------
@@ -475,7 +436,7 @@ function mapPage() {
     .map(k => { seen.add(k); const p = P(k); return mapRow(p.name, placeHref(p), p.addr ? esc(p.addr) : ''); }).join('');
   return `${back}
   <div class="sub" style="margin:0 4px 10px">點「開地圖」會開 Google 地圖（需要網路）。地址離線也看得到。</div>
-  <div class="toolbar" style="justify-content:flex-start">${plan.days.map((d, i) => `<a class="chip" href="#route/${i}">🗺 DAY ${i + 1} 分布圖</a>`).join('')}</div>
+  <div class="toolbar" style="justify-content:flex-start">${plan.days.map((d, i) => { const g = gmapsRoute(d.items); return g ? `<a class="chip" href="${g}" target="_blank" rel="noopener">🗺 DAY ${i + 1} 路線</a>` : ''; }).join('')}</div>
   ${plan.days.map((d, i) => { const r = rowsFor(d.items); return r ? `<h2>DAY ${i + 1}・${md(d.date)}（${wd(d.date)}）</h2><div class="card">${r}</div>` : ''; }).join('')}
   ${(() => { const r = rowsFor(plan.pool); return r ? `<h2>待排</h2><div class="card">${r}</div>` : ''; })()}
   ${extra ? `<h2>其他口袋名單</h2><div class="card">${extra}</div>` : ''}`;
@@ -586,7 +547,7 @@ function moneyPage() {
   const byDate = {};
   expenses.slice().sort((x, y) => (y.date + y.id).localeCompare(x.date + x.id)).forEach(e => (byDate[e.date] = byDate[e.date] || []).push(e));
   const byCat = CATS.map(c => [c, expenses.filter(e => e.cat === c).reduce((s, e) => s + e.yen, 0)]).filter(([, v]) => v);
-  return `
+  return `${syncBadge()}
   <div class="card">
     <div class="sub">總花費（兩人）</div>
     <div class="big">${yen(total)}</div>
@@ -646,14 +607,14 @@ function expForm(e) {
     const out = { ...e, yen: v, title: $('#e-title').value.trim(), date: $('#e-date').value, cat: $('#e-cat').value, payer: $('#e-payer').value, split: $('#e-split').value, updated: Date.now() };
     const i = expenses.findIndex(x => x.id === out.id);
     if (i >= 0) expenses[i] = out; else expenses.push(out);
-    LS.set('expenses', expenses); closeModal(); render();
+    saveExp(); closeModal(); render();
   };
   const del = $('#e-del');
-  if (del) del.onclick = () => { if (confirm('刪除這筆？')) { expenses = expenses.filter(x => x.id !== e.id); LS.set('expenses', expenses); closeModal(); render(); } };
+  if (del) del.onclick = () => { if (confirm('刪除這筆？')) { expenses = expenses.filter(x => x.id !== e.id); markDeleted('expenses', e.id); saveExp(); closeModal(); render(); } };
 }
 
 // ---------- 購物清單 ----------
-const saveShop = () => LS.set('shop', shop);
+const saveShop = () => { LS.set('shop', shop); scheduleSync(); };
 const shopStore = s => (P(s.place) ? P(s.place).name : '') || s.store || '未指定店家';
 const shopFor = s => s.for || '自己';
 function shopRow(s) {
@@ -683,7 +644,7 @@ function shopPage() {
     if (a === '未指定店家') return 1; if (b === '未指定店家') return -1;
     return 0;
   });
-  return `
+  return `${syncBadge()}
   <div class="card">
     <h3>購物清單</h3>
     <div class="sub">已買 ${done} / ${shop.length}</div>
@@ -700,7 +661,7 @@ function shopPage() {
       <div class="card">${list.map(shopRow).join('')}</div>`;
   }).join('') : '<div class="empty">還沒有要買的東西</div>'}
   <button class="btn block" data-act="shopadd">＋ 新增要買的東西</button>
-  <div class="sub" style="text-align:center;margin-top:12px">點品名可以編輯・清單只存在這支手機</div>`;
+  <div class="sub" style="text-align:center;margin-top:12px">點品名可以編輯・只有你看得到這份清單</div>`;
 }
 function shopForm(s) {
   const isNew = !s;
@@ -735,7 +696,7 @@ function shopForm(s) {
   $('#s-save').onclick = () => {
     const name = $('#s-name').value.trim();
     if (!name) { toast('請輸入品名'); return; }
-    const out = { ...s, name, qty: Math.max(1, +$('#s-qty').value || 1), budget: +$('#s-budget').value || '', place: sel.value,
+    const out = { ...s, updated: Date.now(), name, qty: Math.max(1, +$('#s-qty').value || 1), budget: +$('#s-budget').value || '', place: sel.value,
       store: sel.value ? '' : st.value.trim(), for: $('#s-for').value.trim(), note: $('#s-note').value.trim(),
       done: $('#s-done').checked, actual: +$('#s-actual').value || '' };
     const i = shop.findIndex(x => x.id === out.id);
@@ -743,7 +704,7 @@ function shopForm(s) {
     saveShop(); closeModal(); render(true);
   };
   const del = $('#s-del');
-  if (del) del.onclick = () => { if (confirm(`刪除「${s.name}」？`)) { shop = shop.filter(x => x.id !== s.id); saveShop(); closeModal(); render(true); } };
+  if (del) del.onclick = () => { if (confirm(`刪除「${s.name}」？`)) { shop = shop.filter(x => x.id !== s.id); markDeleted('shop', s.id); saveShop(); closeModal(); render(true); } };
 }
 function askActual(s) {
   openModal(`買到了：${s.name}`, `
@@ -754,7 +715,106 @@ function askActual(s) {
   $('#a-yen').oninput = upd;
   setTimeout(() => $('#a-yen').focus(), 50);
   $('#a-skip').onclick = () => { closeModal(); render(true); };
-  $('#a-save').onclick = () => { s.actual = +$('#a-yen').value || ''; saveShop(); closeModal(); render(true); };
+  $('#a-save').onclick = () => { s.actual = +$('#a-yen').value || ''; s.updated = Date.now(); saveShop(); closeModal(); render(true); };
+}
+
+// ---------- 雲端同步（花費、購物清單）----------
+const saveExp = () => { LS.set('expenses', expenses); scheduleSync(); };
+function markDeleted(kind, id) { tombs[kind][id] = Date.now(); LS.set('tombs', tombs); }
+let syncing = false, syncTimer = null, syncErr = '';
+function scheduleSync() { if (!cloud.url || !cloud.code) return; clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(), 1500); }
+function mergeKind(kind, live, remote) {
+  const m = new Map();
+  live.forEach(x => m.set(x.id, x));
+  Object.entries(tombs[kind]).forEach(([id, t]) => m.set(id, { id, deleted: true, updated: t }));
+  remote.forEach(x => { if (!x || !x.id) return; const l = m.get(x.id); if (!l || (x.updated || 0) > (l.updated || 0)) m.set(x.id, x); });
+  const out = [], tb = {};
+  m.forEach(x => { if (x.deleted) tb[x.id] = x.updated || 0; else out.push(x); });
+  tombs[kind] = tb;
+  return out;
+}
+async function callCloud(body, url = cloud.url, code = cloud.code) {
+  const r = await fetch(url, { method: 'POST', body: JSON.stringify({ ...body, code }) });
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.error || '同步失敗');
+  return j;
+}
+async function syncNow(manual) {
+  if (!cloud.url || !cloud.code) { if (manual) toast('請先到「更多 → 雲端同步」設定'); return; }
+  if (!me) { if (manual) toast('請先設定這支手機是誰的'); return; }
+  if (!navigator.onLine) { if (manual) toast('沒有網路，連線後會自動同步'); return; }
+  if (syncing) return;
+  syncing = true;
+  try {
+    const send = (kind, live) => [...live, ...Object.entries(tombs[kind]).map(([id, t]) => ({ id, deleted: true, updated: t }))];
+    const e1 = await callCloud({ action: 'sync', kind: 'expenses', owner: me, items: send('expenses', expenses) });
+    expenses = mergeKind('expenses', expenses, e1.items || []); LS.set('expenses', expenses);
+    const s1 = await callCloud({ action: 'sync', kind: 'shop', owner: me, items: send('shop', shop) });
+    shop = mergeKind('shop', shop, s1.items || []); LS.set('shop', shop);
+    LS.set('tombs', tombs);
+    cloud.last = Date.now(); LS.set('cloud', cloud); syncErr = '';
+    if (manual) toast('已同步');
+  } catch (err) {
+    syncErr = String(err.message || err);
+    if (manual) toast('同步失敗：' + syncErr);
+  } finally {
+    syncing = false;
+    const page = (location.hash.slice(1) || 'home').split('/')[0];
+    const busy = !$('#modal').classList.contains('hidden') || (document.activeElement && document.activeElement.closest && document.activeElement.closest('#app input'));
+    if (['money', 'shop', 'more'].includes(page) && !busy) render(true);
+  }
+}
+function syncBadge() {
+  if (!cloud.url || !cloud.code) return `<div class="syncbar">☁ 尚未設定雲端同步，資料只存在這個入口　<a href="#more">設定</a></div>`;
+  const d = cloud.last ? new Date(cloud.last) : null;
+  const t = d ? `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '尚未';
+  return `<div class="syncbar ${syncErr ? 'err' : ''}">☁ ${syncErr ? '同步失敗：' + esc(syncErr) : '已同步 ' + t}　<a href="#" data-act="syncnow">立即同步</a></div>`;
+}
+
+// ---------- 備份全部資料 ----------
+const BACKUP_KEYS = ['plan', 'names', 'me', 'rate', 'checks', 'expenses', 'shop', 'places', 'transport', 'tombs', 'cloud'];
+async function shareFile(data, fname, title) {
+  try {
+    const file = new File([data], fname, { type: 'application/json' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title }); return; }
+  } catch (e) { if (e.name === 'AbortError') return; }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
+  a.download = fname; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function backupAll() {
+  const data = {};
+  BACKUP_KEYS.forEach(k => { const v = LS.get(k, undefined); if (v !== undefined) data[k] = v; });
+  shareFile(JSON.stringify({ type: 'kz-backup', v: 1, exported: new Date().toISOString(), data }), `金澤備份_${todayStr()}.json`, '金澤 App 備份');
+}
+function restoreAll(obj) {
+  const d = obj.data || {};
+  openModal('還原備份', `
+    <p><b>合併</b>：把備份裡的購物清單、花費、地點、勾選加進來，目前的資料保留（同一筆以較新的為準）。</p>
+    <p><b>全部取代</b>：目前這個入口的資料全部換成備份內容。</p>
+    <div class="btns" style="flex-direction:column">
+      <button class="btn" id="rs-merge">合併</button>
+      <button class="btn ghost" id="rs-all">全部取代</button>
+      <button class="btn ghost" data-close>取消</button>
+    </div>`);
+  $('#rs-merge').onclick = () => {
+    const byId = (cur, inc) => { const m = new Map(cur.map(x => [x.id, x])); (inc || []).forEach(x => { const l = m.get(x.id); if (!l || (x.updated || 0) >= (l.updated || 0)) m.set(x.id, x); }); return [...m.values()]; };
+    if (d.tombs) { tombs.expenses = { ...d.tombs.expenses, ...tombs.expenses }; tombs.shop = { ...d.tombs.shop, ...tombs.shop }; }
+    expenses = byId(expenses, d.expenses).filter(x => !tombs.expenses[x.id]);
+    shop = byId(shop, d.shop).filter(x => !tombs.shop[x.id]);
+    const ck = new Map(checks.map(c => [c.text, c])); (d.checks || []).forEach(c => { const l = ck.get(c.text); if (!l) ck.set(c.text, c); else if (c.done) l.done = true; });
+    checks = [...ck.values()];
+    myPlaces = { ...(d.places || {}), ...myPlaces };
+    if (!cloud.url && d.cloud && d.cloud.url) cloud = { ...d.cloud, last: 0 };
+    LS.set('expenses', expenses); LS.set('shop', shop); LS.set('tombs', tombs); LS.set('checks', checks); savePlaces(); LS.set('cloud', cloud);
+    closeModal(); toast('已合併'); scheduleSync(); render();
+  };
+  $('#rs-all').onclick = () => {
+    if (!confirm('確定用備份取代目前所有資料？')) return;
+    Object.entries(d).forEach(([k, v]) => LS.set(k, v));
+    location.reload();
+  };
 }
 
 // ---------- 更多 ----------
@@ -793,7 +853,23 @@ function morePage() {
     <button class="btn block" data-act="savesettings">儲存設定</button>
   </div>
 
-  <h2>📤 行程分享・備份</h2>
+  <h2>☁ 雲端同步（花費、購物清單）</h2>
+  <div class="card">
+    <div class="sub">設定後，花費兩人共用、購物清單各自一份，都存在你的 Google 試算表。從桌面圖示、Safari、LINE 打開都會是同一份。</div>
+    <label>Apps Script 網址</label><input id="c-url" value="${esc(cloud.url)}" placeholder="https://script.google.com/macros/s/…/exec">
+    <label>旅行代碼</label><input id="c-code" value="${esc(cloud.code)}" placeholder="和 Apps Script 裡設定的一樣">
+    <button class="btn block" data-act="cloudsave">儲存並測試</button>
+    ${cloud.url ? syncBadge() : ''}
+  </div>
+
+  <h2>💾 備份全部資料</h2>
+  <div class="card">
+    <div class="sub">把這個入口的所有資料（行程、花費、購物、清單、地點）存成一個檔案。要清資料、換入口或換手機前先備份，之後在「匯入」選這個檔案還原。</div>
+    <button class="btn block" data-act="backup">備份全部資料</button>
+    <button class="btn ghost block" data-act="import">還原備份／匯入行程</button>
+  </div>
+
+  <h2>📤 行程分享</h2>
   <div class="card">
     <div class="sub">把你的行程傳給朋友：按「分享／下載行程」，用 LINE 傳檔案給他，他在這裡按「匯入行程」。</div>
     <button class="btn block" data-act="export">分享／下載行程</button>
@@ -801,7 +877,7 @@ function morePage() {
     <input type="file" id="imp-file" accept=".json,application/json" class="hidden">
     <button class="btn danger block" data-act="reset">重設為預設行程（trip.js）</button>
   </div>
-  <div class="sub" style="text-align:center;margin-top:16px">金澤 2026・資料只存在這支手機</div>`;
+  <div class="sub" style="text-align:center;margin-top:16px">金澤 2026・請一律從桌面圖示打開</div>`;
 }
 
 // ---------- Modal ----------
@@ -810,23 +886,16 @@ function closeModal() { $('#modal').classList.add('hidden'); $('#modal-body').in
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal' || e.target.hasAttribute('data-close')) closeModal(); });
 
 // ---------- 匯出／匯入 ----------
-async function exportPlan() {
-  const data = JSON.stringify({ type: 'kz-plan', v: 2, exported: new Date().toISOString(), plan, places: myPlaces, transport }, null, 1);
-  const fname = `金澤行程_${todayStr()}.json`;
-  try {
-    const file = new File([data], fname, { type: 'application/json' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: '金澤行程' }); return; }
-  } catch (e) { if (e.name === 'AbortError') return; }
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
-  a.download = fname; document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+function exportPlan() {
+  const data = JSON.stringify({ type: 'kz-plan', v: 2, exported: new Date().toISOString(), plan, places: myPlaces, transport, cloud: cloud.url ? { url: cloud.url, code: cloud.code } : null }, null, 1);
+  shareFile(data, `金澤行程_${todayStr()}.json`, '金澤行程');
 }
 function importPlan(file) {
   const fr = new FileReader();
   fr.onload = () => {
     let obj;
     try { obj = JSON.parse(fr.result); } catch (e) { toast('檔案格式不對'); return; }
+    if (obj && obj.type === 'kz-backup') { restoreAll(obj); return; }
     if (!obj || obj.type !== 'kz-plan' || !obj.plan || !Array.isArray(obj.plan.days)) { toast('這不是金澤行程檔'); return; }
     openModal('匯入行程', `
       <p>這會<b>取代</b>你目前的行程和交通資訊，並加入對方新增的地點（花費、清單、購物不受影響）。</p>
@@ -836,7 +905,7 @@ function importPlan(file) {
         <button class="btn ghost" data-close>取消</button>
       </div>`);
     $('#im-backup').onclick = () => exportPlan();
-    $('#im-go').onclick = () => { plan = obj.plan; savePlan(); if (obj.places) { myPlaces = { ...myPlaces, ...obj.places }; savePlaces(); } if (obj.transport) { transport = obj.transport; LS.set('transport', transport); } closeModal(); toast('已匯入'); location.hash = '#plan/0'; render(); };
+    $('#im-go').onclick = () => { plan = obj.plan; savePlan(); if (obj.places) { myPlaces = { ...myPlaces, ...obj.places }; savePlaces(); } if (obj.transport) { transport = obj.transport; LS.set('transport', transport); } if (obj.cloud && obj.cloud.url && !cloud.url) { cloud = { ...obj.cloud, last: 0 }; LS.set('cloud', cloud); scheduleSync(); } closeModal(); toast('已匯入'); location.hash = '#plan/0'; render(); };
   };
   fr.readAsText(file);
 }
@@ -881,6 +950,18 @@ document.addEventListener('click', e => {
       checks.push({ id: uid(), text: v, done: false }); LS.set('checks', checks); render(); break;
     }
     case 'wxrefresh': e.preventDefault(); loadWx(true); break;
+    case 'syncnow': e.preventDefault(); syncNow(true); break;
+    case 'backup': backupAll(); break;
+    case 'cloudsave': {
+      const url = $('#c-url').value.trim(), code = $('#c-code').value.trim();
+      if (!url && !code) { cloud = { url: '', code: '', last: 0 }; LS.set('cloud', cloud); toast('已關閉雲端同步'); render(true); break; }
+      if (!/^https:\/\/script\.google(usercontent)?\.com\//.test(url)) { toast('網址格式不對，應該是 https://script.google.com/… 開頭'); break; }
+      if (!code) { toast('請填旅行代碼'); break; }
+      toast('測試連線中…');
+      callCloud({ action: 'ping' }, url, code).then(() => { cloud = { url, code, last: 0 }; LS.set('cloud', cloud); toast('連線成功，開始同步'); syncNow(true); })
+        .catch(err => toast('連線失敗：' + (err.message || err)));
+      break;
+    }
     case 'placeadd': placeForm(); break;
     case 'placeedit': e.preventDefault(); placeForm(el.dataset.id); break;
     case 'tradd': trForm(); break;
@@ -890,7 +971,7 @@ document.addEventListener('click', e => {
     case 'shopby': ui.shopBy = el.dataset.by; render(true); break;
     case 'shopck': {
       const s = shop.find(x => x.id === el.dataset.id);
-      s.done = el.checked; saveShop();
+      s.done = el.checked; s.updated = Date.now(); saveShop();
       if (s.done && !s.actual) askActual(s); else render(true);
       break;
     }
@@ -940,11 +1021,27 @@ loadWx();
 window.addEventListener('online', () => loadWx());
 document.addEventListener('visibilitychange', () => { if (!document.hidden) loadWx(); });
 if ('serviceWorker' in navigator) {
-  const hadController = !!navigator.serviceWorker.controller;
-  let reloaded = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!hadController || reloaded) return;
-    reloaded = true; location.reload();
-  });
-  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {}));
+  let wantReload = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (wantReload) location.reload(); });
+  const showUpdate = reg => {
+    if (!reg.waiting || $('#updbar')) return;
+    const bar = document.createElement('div');
+    bar.id = 'updbar'; bar.className = 'updbar';
+    bar.innerHTML = '有新版本　<button class="btn sm">更新</button>';
+    bar.querySelector('button').onclick = () => { wantReload = true; reg.waiting.postMessage('skip'); bar.remove(); };
+    document.body.appendChild(bar);
+  };
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').then(reg => {
+    showUpdate(reg);
+    reg.addEventListener('updatefound', () => {
+      const w = reg.installing;
+      w && w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) showUpdate(reg); });
+    });
+    reg.update();
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update(); });
+  }).catch(() => {}));
 }
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+syncNow();
+window.addEventListener('online', () => syncNow());
+document.addEventListener('visibilitychange', () => { if (!document.hidden) syncNow(); });

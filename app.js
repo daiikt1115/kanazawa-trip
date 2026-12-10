@@ -68,6 +68,15 @@ const glistChips = () => glists.map(g => `<a class="chip" href="${esc(g.url)}" t
 
 const savePlan = () => { LS.set('plan', plan); scheduleShare(); };
 let myPlaces = LS.get('places', {});
+if (!VIEWMODE && !LS.get('placesMig', false)) { // 內建地點全部轉成一般地點（可編輯、可刪除）
+  Object.entries(TRIP.places).forEach(([id, tp]) => {
+    const mp = myPlaces[id];
+    if (!mp) myPlaces[id] = JSON.parse(JSON.stringify(tp));
+    else if (tp.stop && !('stop' in mp)) mp.stop = tp.stop;
+  });
+  LS.quiet = true; LS.set('places', myPlaces); LS.quiet = false;
+  LS.set('placesMig', true);
+}
 let transport = LS.get('transport', null) || TRIP.transport.map(x => ({ id: uid(), ...x }));
 (() => { // 把 trip.js 新增的預設交通資訊補進來（刪過的不會再出現）
   if (VIEWMODE) return;
@@ -78,13 +87,8 @@ let transport = LS.get('transport', null) || TRIP.transport.map(x => ({ id: uid(
   LS.set('trSeen', [...seen]);
   if (added) LS.set('transport', transport);
 })();
-const allPlaces = () => ({ ...TRIP.places, ...myPlaces });
-const P = id => {
-  if (!id) return null;
-  const mp = myPlaces[id], tp = TRIP.places[id];
-  if (mp) return (tp && tp.stop && !('stop' in mp)) ? { ...mp, stop: tp.stop } : mp;
-  return tp || null;
-};
+const allPlaces = () => VIEWMODE ? { ...TRIP.places, ...myPlaces } : myPlaces;
+const P = id => (id && (myPlaces[id] || (VIEWMODE ? TRIP.places[id] : null))) || null;
 const placeHref = p => p.link || mapUrl(p.q || p.name);
 const savePlaces = () => { LS.set('places', myPlaces); scheduleShare(); };
 const itemHref = it => { const p = P(it.place); if (p) return placeHref(p); const q = itemQuery(it); return q ? mapUrl(q) : ''; };
@@ -253,9 +257,12 @@ function itemHTML(it, idx, where) {
       <select data-act="move" data-w="${where}" data-i="${idx}">
         <option value="">移動…</option>${dayOpts}<option value="pool">移到待排</option>
       </select>
-      <button class="del" data-act="del" data-w="${where}" data-i="${idx}">刪除</button>
     </div>` : (where === 'pool' ? `
     <div class="edit-row"><select data-act="move" data-w="pool" data-i="${idx}"><option value="">排入…</option>${dayOpts.replace(/移到/g, '排入')}</select></div>` : '');
+  if (delOn('plan')) return `
+  <div class="card item selrow" data-sel="${it.id}">${selMark(it.id)}
+    <div class="body"><div class="name">${it.time ? `<span class="time">${esc(it.time)}</span>` : ''}${showName}${whoTag}</div></div>
+  </div>`;
   return `${moveHTML(it.move)}
   <div class="card item">
     <div class="no">${where === 'pool' ? '•' : idx + 1}</div>
@@ -286,12 +293,13 @@ function planPage(arg) {
     ${isPool ? '' : (() => { const g = gmapsRoute(routeItems(ui.day)); return g ? `<a class="chip" href="${g}" target="_blank" rel="noopener">🗺 Google 地圖路線</a>` : ''; })()}
     ${VIEWMODE ? '' : `${glistChips()}
     <button class="chip ${ui.mine ? 'on' : ''}" data-act="mine">${ui.mine ? '只看我的' : '全部'}</button>
-    <button class="chip ${ui.edit ? 'on' : ''}" data-act="editmode">${ui.edit ? '完成' : '✎ 編輯'}</button>`}
+    ${delOn('plan') ? '' : `<button class="chip ${ui.edit ? 'on' : ''}" data-act="editmode">${ui.edit ? '完成' : '✎ 排序／移動'}</button>`}
+    ${list.length && !ui.edit ? delBtn('plan') : ''}`}
   </div>
   ${d ? `<h2 style="margin-top:0">${esc(d.title || '')}${ui.edit ? ` <button class="btn ghost sm" data-act="title">改標題</button>` : ''}</h2>` : `<h2 style="margin-top:0">確定要去・日期未定</h2>`}
   ${d ? wxDayLine(d.date) : ''}
   ${visible.length ? visible.map(([it, i]) => itemHTML(it, i, where)).join('') : `<div class="empty">${isPool ? '待排清單是空的' : '這天還沒有行程'}</div>`}
-  ${VIEWMODE ? '' : `<button class="btn ghost block" data-act="add">＋ 新增${isPool ? '待排項目' : '行程'}</button>`}`;
+  ${VIEWMODE ? '' : delOn('plan') ? delBar('plan') : `<button class="btn ghost block" data-act="add">＋ 新增${isPool ? '待排項目' : '行程'}</button>`}`;
 }
 function listOf(w) { return w === 'pool' ? plan.pool : plan.days[+w].items; }
 
@@ -430,10 +438,30 @@ async function autoFillPlace() {
     box.textContent = got.length ? '✓ 已自動填入' + got.join('、') + '，請確認是否正確' : '讀不到名稱和座標，請手動填寫';
   } catch (err) { if ($('#p-auto')) box.textContent = '自動填入失敗：' + (err.message || err); }
 }
+function placeUses(ids) {
+  const out = [];
+  plan.days.forEach((d, i) => d.items.forEach(it => { if (ids.has(it.place)) out.push(`DAY ${i + 1}「${itemName(it)}」`); }));
+  plan.pool.forEach(it => { if (ids.has(it.place)) out.push(`待排「${itemName(it)}」`); });
+  return out;
+}
+function deleteWarn(ids) {
+  const uses = placeUses(ids);
+  const names = [...ids].map(id => (P(id) || {}).name).filter(Boolean);
+  return (uses.length ? `行程裡還有用到：\n${uses.slice(0, 6).join('\n')}${uses.length > 6 ? '\n…' : ''}\n刪除後這些行程會保留名稱，但不會有地點資料。\n\n` : '')
+    + `確定刪除 ${names.length > 1 ? names.length + ' 個地點' : '「' + names[0] + '」'}？`;
+}
+function removePlaces(ids) {
+  const keep = it => { if (ids.has(it.place)) { it.name = it.name || (P(it.place) || {}).name; delete it.place; } };
+  plan.days.forEach(d => d.items.forEach(keep)); plan.pool.forEach(keep);
+  let shopChanged = false;
+  shop.forEach(s => { if (ids.has(s.place)) { s.store = (P(s.place) || {}).name; s.place = ''; s.updated = Date.now(); shopChanged = true; } });
+  Object.keys(extras).forEach(k => { if (Array.isArray(extras[k])) extras[k].forEach(keep); });
+  ids.forEach(id => delete myPlaces[id]);
+  savePlan(); savePlaces(); saveExtras(); if (shopChanged) saveShop();
+}
 function placeForm(id, after, cancel) {
   const isNew = !id;
   const p = id ? P(id) : { name: '', cat: 'food' };
-  const isPreset = id && TRIP.places[id];
   openModal(isNew ? '新增地點' : '編輯地點', `
     <label>名稱</label><input id="p-name" value="${esc(p.name)}" placeholder="例：近江町市場">
     <label>類別</label><select id="p-cat">${Object.entries(PCATS).map(([k, v]) => `<option value="${k}" ${p.cat === k ? 'selected' : ''}>${v}</option>`).join('')}${p.cat === 'transport' ? '<option value="transport" selected>交通</option>' : ''}</select>
@@ -464,8 +492,7 @@ function placeForm(id, after, cancel) {
       <button class="btn ghost" id="p-cancel">返回</button>
       <button class="btn" id="p-save">儲存</button>
     </div>
-    ${!isNew && isPreset && myPlaces[id] ? '<div class="sublink"><a href="#" id="p-reset">還原成預設資料</a></div>' : ''}
-    ${!isNew && !isPreset ? '<div class="sublink"><a href="#" id="p-del" class="warn">刪除這個地點</a></div>' : ''}`);
+    ${!isNew ? '<div class="sublink"><a href="#" id="p-del" class="warn">刪除這個地點</a></div>' : ''}`);
   const c = $('#p-cancel'); if (c) c.onclick = () => { closeModal(); if (cancel) cancel(); };
   let autoT = null;
   $('#p-link').oninput = () => { clearTimeout(autoT); autoT = setTimeout(() => autoFillPlace(), 400); };
@@ -477,17 +504,15 @@ function placeForm(id, after, cancel) {
     const ll = parseLL(v('ll')) || parseLL(v('link'));
     if (ll) { out.ll = ll; delete out.llAuto; } else delete out.ll;
     Object.keys(out).forEach(k => { if (out[k] === '') delete out[k]; });
-    const nid = id || 'my_' + uid();
+    const nid = id || 'p_' + uid();
     myPlaces[nid] = out; savePlaces(); closeModal();
     if (!out.ll) geocode(nid);
     if (after) after(nid); else render(true);
   };
   const back = () => { closeModal(); if (cancel) cancel(); else render(true); };
-  const r = $('#p-reset'); if (r) r.onclick = ev => { ev.preventDefault(); if (confirm('還原成 trip.js 的內容？')) { delete myPlaces[id]; savePlaces(); back(); } };
   const d = $('#p-del'); if (d) d.onclick = ev => {
     ev.preventDefault();
-    const used = plan.days.some(x => x.items.some(it => it.place === id)) || plan.pool.some(it => it.place === id);
-    if (confirm(used ? '行程裡還有用到這個地點，刪除後那些行程會只剩名稱。確定刪除？' : `刪除「${p.name}」？`)) { delete myPlaces[id]; savePlaces(); back(); }
+    if (confirm(deleteWarn(new Set([id])))) { removePlaces(new Set([id])); back(); }
   };
 }
 
@@ -1034,18 +1059,19 @@ function placesPage() {
   <h2 style="margin-top:0">📍 地點管理</h2>
   ${glists.length ? `<div class="toolbar" style="justify-content:flex-start">${glistChips()}</div>` : ''}
   <button class="btn block" data-act="placeadd" style="margin-bottom:12px">＋ 新增地點</button>
-  <div class="toolbar" style="justify-content:flex-start">${chip('cat', '依類別')}${chip('area', '依地區')}${chip('name', '依名稱')}</div>
+  <div class="toolbar" style="justify-content:flex-start">${chip('cat', '依類別')}${chip('area', '依地區')}${chip('name', '依名稱')}<span style="flex:1"></span>${rows.length ? delBtn('pl') : ''}</div>
   <div class="card">${rows.map(({ k, p, area }) => {
+    if (delOn('pl')) return `<div class="lrow selrow" data-sel="${k}">${selMark(k)}<div class="body"><div>${esc(p.name)}</div><div class="meta">${PCATS[p.cat] || ''}</div></div></div>`;
     const tags = [];
     if (eat.has(k)) tags.push('🍽️ 可吃'); if (sou.has(k)) tags.push('🎁 伴手禮'); if (may.has(k)) tags.push('🤔 可能要去');
     const pd = plannedDay(k);
     return `
     <div class="lrow"><div class="body" data-act="placeedit" data-id="${k}" style="cursor:pointer">
-      <div>${esc(p.name)}${k.startsWith('my_') ? '<span class="tag">自訂</span>' : ''}${pd ? `<span class="tag">${pd === '待排' ? '待排' : '已排 ' + pd}</span>` : ''}</div>
+      <div>${esc(p.name)}${pd ? `<span class="tag">${pd === '待排' ? '待排' : '已排 ' + pd}</span>` : ''}</div>
       <div class="meta">${[PCATS[p.cat] || '', area[0] === 99 ? '<span class="warn">📍無座標</span>' : '📍' + esc(area[1]), ...tags].filter(Boolean).join('　')}</div></div>
       <button class="btn ghost sm" data-act="placeedit" data-id="${k}">編輯</button></div>`;
   }).join('')}</div>
-  <div class="sub" style="text-align:center;margin-top:8px">點名稱可以編輯・地區依座標自動判斷</div>`;
+  ${delOn('pl') ? delBar('pl') : '<div class="sub" style="text-align:center;margin-top:8px">點名稱可以編輯・地區依座標自動判斷</div>'}`;
 }
 function cloudLine() {
   let st = '☁ 尚未設定雲端同步';
@@ -1245,7 +1271,7 @@ document.addEventListener('click', e => {
     if (r) { e.preventDefault(); const id = r.dataset.sel; ui.sel.has(id) ? ui.sel.delete(id) : ui.sel.add(id); render(true); return; }
   }
   const dayBtn = e.target.closest('[data-day]');
-  if (dayBtn) { ui.day = dayBtn.dataset.day === 'pool' ? 'pool' : +dayBtn.dataset.day; history.replaceState(null, '', '#plan/' + ui.day); render(); return; }
+  if (dayBtn) { ui.delMode = null; ui.sel.clear(); ui.day = dayBtn.dataset.day === 'pool' ? 'pool' : +dayBtn.dataset.day; history.replaceState(null, '', '#plan/' + ui.day); render(); return; }
   const el = e.target.closest('[data-act]');
   if (!el || el.tagName === 'SELECT' || (el.tagName === 'INPUT' && el.type !== 'checkbox')) return;
   const act = el.dataset.act, w = el.dataset.w, i = +el.dataset.i;
@@ -1331,10 +1357,12 @@ document.addEventListener('click', e => {
     case 'delcancel': ui.delMode = null; ui.sel.clear(); render(true); break;
     case 'delgo': {
       const n = ui.sel.size; if (!n) break;
-      if (!confirm(/^ex:(eat|souvenir)$/.test(ui.delMode) ? `從清單移除 ${n} 項？地點本身不會刪除。` : `確定刪除 ${n} 項？`)) break;
+      if (!confirm(ui.delMode === 'pl' ? deleteWarn(ui.sel) : /^ex:(eat|souvenir)$/.test(ui.delMode) ? `從清單移除 ${n} 項？地點本身不會刪除。` : `確定刪除 ${n} 項？`)) break;
       const k = ui.delMode, ids = ui.sel;
       if (k === 'shop') { ids.forEach(id => markDeleted('shop', id)); shop = shop.filter(x => !ids.has(x.id)); saveShop(); }
       else if (k === 'exp') { ids.forEach(id => markDeleted('expenses', id)); expenses = expenses.filter(x => !ids.has(x.id)); saveExp(); }
+      else if (k === 'plan') { const l = ui.day === 'pool' ? plan.pool : plan.days[ui.day].items; const left = l.filter(x => !ids.has(x.id)); l.length = 0; left.forEach(x => l.push(x)); savePlan(); }
+      else if (k === 'pl') { removePlaces(ids); }
       else if (k === 'tr') { transport = transport.filter(x => !ids.has(x.id)); LS.set('transport', transport); }
       else if (k.startsWith('ex:')) {
         const key = k.slice(3);

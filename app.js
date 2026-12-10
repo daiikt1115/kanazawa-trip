@@ -1004,17 +1004,48 @@ function exForm(key, x) {
   };
   const d = $('#x-del'); if (d) d.onclick = () => { if (confirm(`刪除「${exName(x)}」？`)) { extras[key] = extras[key].filter(y => y.id !== x.id); saveExtras(); closeModal(); render(true); } };
 }
+const AREAS = [
+  ['金澤站周邊', 36.5780, 136.6480], ['近江町・武藏之辻', 36.5715, 136.6565], ['東茶屋街・主計町', 36.5725, 136.6625],
+  ['兼六園・金澤城・美術館', 36.5630, 136.6605], ['香林坊・片町・長町', 36.5610, 136.6525]
+];
+function areaOf(p) {
+  if (!p || !p.ll) return [99, '無座標'];
+  let best = [AREAS.length, '其他', 1e9];
+  AREAS.forEach(([n, la, lo], i) => {
+    const d = Math.hypot((p.ll[0] - la) * 111, (p.ll[1] - lo) * 89.5);
+    if (d < best[2] && d < 1.2) best = [i, n, d];
+  });
+  return [best[0], best[1]];
+}
+const CAT_ORDER = ['food', 'cafe', 'sight', 'shop', 'souvenir', 'hotel', 'other'];
 function placesPage() {
+  const sort = LS.get('placeSort', 'cat');
+  const inList = k => new Set(exItems(k).map(x => x.place).filter(Boolean));
+  const eat = inList('eat'), sou = inList('souvenir'), may = inList('maybe');
+  const rows = Object.entries(allPlaces()).filter(([, p]) => p.cat !== 'transport').map(([k, p]) => ({ k, p, area: areaOf(p) }));
+  const ci = c => { const i = CAT_ORDER.indexOf(c); return i < 0 ? 99 : i; };
+  const byName = (x, y) => x.p.name.localeCompare(y.p.name, 'zh-Hant');
+  rows.sort(sort === 'area' ? (x, y) => (x.area[0] - y.area[0]) || (ci(x.p.cat) - ci(y.p.cat)) || byName(x, y)
+    : sort === 'name' ? byName
+    : (x, y) => (ci(x.p.cat) - ci(y.p.cat)) || (x.area[0] - y.area[0]) || byName(x, y));
+  const chip = (v, t) => `<button class="chip ${sort === v ? 'on' : ''}" data-act="placesort" data-v="${v}">${t}</button>`;
   return `
   <a class="back" href="#more">‹ 更多</a>
   <h2 style="margin-top:0">📍 地點管理</h2>
   ${glists.length ? `<div class="toolbar" style="justify-content:flex-start">${glistChips()}</div>` : ''}
-  <div class="sub" style="margin:0 4px 10px">新增自己的地點、貼 Google 地圖連結，或修正原本地點的資料和座標。</div>
   <button class="btn block" data-act="placeadd" style="margin-bottom:12px">＋ 新增地點</button>
-  <div class="card">${Object.entries(allPlaces()).filter(([, p]) => p.cat !== 'transport').map(([k, p]) => `
-    <div class="lrow"><div class="body"><div>${esc(p.name)}${k.startsWith('my_') ? '<span class="tag">自訂</span>' : (myPlaces[k] ? '<span class="tag">已修改</span>' : '')}</div>
-      <div class="meta">${PCATS[p.cat] || ''}${p.stop && p.stop.name ? '・🚏 ' + esc(p.stop.name) : ''}${p.ll ? '' : '・<span class="warn">無座標</span>'}${p.link ? '・有 Google 連結' : ''}</div></div>
-      <button class="btn ghost sm" data-act="placeedit" data-id="${k}">編輯</button></div>`).join('')}</div>`;
+  <div class="toolbar" style="justify-content:flex-start">${chip('cat', '依類別')}${chip('area', '依地區')}${chip('name', '依名稱')}</div>
+  <div class="card">${rows.map(({ k, p, area }) => {
+    const tags = [];
+    if (eat.has(k)) tags.push('🍽️ 可吃'); if (sou.has(k)) tags.push('🎁 伴手禮'); if (may.has(k)) tags.push('🤔 可能要去');
+    const pd = plannedDay(k);
+    return `
+    <div class="lrow"><div class="body" data-act="placeedit" data-id="${k}" style="cursor:pointer">
+      <div>${esc(p.name)}${k.startsWith('my_') ? '<span class="tag">自訂</span>' : ''}${pd ? `<span class="tag">${pd === '待排' ? '待排' : '已排 ' + pd}</span>` : ''}</div>
+      <div class="meta">${[PCATS[p.cat] || '', area[0] === 99 ? '<span class="warn">📍無座標</span>' : '📍' + esc(area[1]), ...tags].filter(Boolean).join('　')}</div></div>
+      <button class="btn ghost sm" data-act="placeedit" data-id="${k}">編輯</button></div>`;
+  }).join('')}</div>
+  <div class="sub" style="text-align:center;margin-top:8px">點名稱可以編輯・地區依座標自動判斷</div>`;
 }
 function cloudLine() {
   let st = '☁ 尚未設定雲端同步';
@@ -1294,6 +1325,7 @@ document.addEventListener('click', e => {
     }
     case 'exunhide': { e.preventDefault(); extras.hidden = extras.hidden || {}; extras.hidden[el.dataset.k] = []; saveExtras(); render(true); break; }
     case 'cloudform': cloudForm(); break;
+    case 'placesort': LS.set('placeSort', el.dataset.v); render(true); break;
     case 'glistform': glistForm(); break;
     case 'delmode': ui.delMode = delOn(el.dataset.k) ? null : el.dataset.k; ui.sel.clear(); render(true); break;
     case 'delcancel': ui.delMode = null; ui.sel.clear(); render(true); break;

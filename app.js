@@ -72,7 +72,12 @@ let transport = LS.get('transport', null) || TRIP.transport.map(x => ({ id: uid(
   if (added) LS.set('transport', transport);
 })();
 const allPlaces = () => ({ ...TRIP.places, ...myPlaces });
-const P = id => (id && (myPlaces[id] || TRIP.places[id])) || null;
+const P = id => {
+  if (!id) return null;
+  const mp = myPlaces[id], tp = TRIP.places[id];
+  if (mp) return (tp && tp.stop && !('stop' in mp)) ? { ...mp, stop: tp.stop } : mp;
+  return tp || null;
+};
 const placeHref = p => p.link || mapUrl(p.q || p.name);
 const savePlaces = () => { LS.set('places', myPlaces); scheduleShare(); };
 const itemHref = it => { const p = P(it.place); if (p) return placeHref(p); const q = itemQuery(it); return q ? mapUrl(q) : ''; };
@@ -285,8 +290,8 @@ function listOf(w) { return w === 'pool' ? plan.pool : plan.days[+w].items; }
 
 const MOVES = { walk: '🚶 步行', bus: '🚌 巴士', train: '🚃 電車', taxi: '🚕 計程車', other: '➡️ 其他' };
 function moveHTML(m) {
-  if (!m || !m.mode) return '';
-  const bits = [MOVES[m.mode] || m.mode];
+  if (!m || !(m.mode || m.min || m.cost || m.note)) return '';
+  const bits = [MOVES[m.mode] || '➡️'];
   if (m.min) bits.push(m.min + ' 分');
   if (m.cost) bits.push(m.cost);
   if (m.note) bits.push(m.note);
@@ -311,7 +316,7 @@ function itemForm(it, onSave, title) {
     <label>怎麼到這裡（從上一站）</label>
     <div class="row2">
       <select id="f-mode"><option value="">（不填）</option>${Object.entries(MOVES).map(([k, v]) => `<option value="${k}" ${m.mode === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
-      <input id="f-min" type="number" inputmode="numeric" value="${esc(m.min || '')}" placeholder="幾分鐘">
+      <input id="f-min" inputmode="numeric" value="${esc(m.min || '')}" placeholder="幾分鐘">
     </div>
     <div class="row2" style="margin-top:6px">
       <input id="f-cost" value="${esc(m.cost || '')}" placeholder="費用，例：¥200">
@@ -321,8 +326,8 @@ function itemForm(it, onSave, title) {
   const read = () => {
     const v = id => $('#' + id).value.trim();
     const out = { ...it, name: v('f-name'), place: v('f-place'), time: v('f-time'), who: v('f-who'), note: v('f-note'),
-      move: { mode: v('f-mode'), min: v('f-min'), cost: v('f-cost'), note: v('f-mnote') } };
-    if (!out.move.mode) delete out.move;
+      move: { mode: v('f-mode'), min: (v('f-min').match(/\d+/) || [''])[0], cost: v('f-cost'), note: v('f-mnote') } };
+    if (!(out.move.mode || out.move.min || out.move.cost || out.move.note)) delete out.move;
     ['name', 'place', 'time', 'note'].forEach(k => { if (!out[k]) delete out[k]; });
     return out;
   };
@@ -334,8 +339,19 @@ function itemForm(it, onSave, title) {
     if (p.closed) bits.push(`<span class="warn">休 ${esc(p.closed)}</span>`);
     if (p.addr) bits.push('📍 ' + esc(p.addr));
     if (p.pay) bits.push(`<span class="warn">${esc(p.pay)}</span>`);
+    const st = p.stop;
     box.innerHTML = `<div class="pinfo"><div class="meta">${bits.join('　') || '還沒有營業時間、地址等資料'}</div>
-      <button class="btn ghost sm" id="f-pedit" type="button">✎ 編輯地點資料</button></div>`;
+      <button class="btn ghost sm" id="f-pedit" type="button">✎ 編輯地點資料</button></div>
+      ${st && st.name ? `<div class="pinfo"><div class="meta">🚏 最近站牌：${esc(st.name)}${st.how ? `（從金澤站${st.how === '步行' ? '步行' : '搭' + esc(st.how)}${st.min ? '約 ' + esc(st.min) + ' 分' : ''}${st.cost ? '・' + esc(st.cost) : ''}）` : ''}${st.note ? '・' + esc(st.note) : ''}</div>
+        <button class="btn ghost sm" id="f-stop" type="button">套用</button></div>` : ''}`;
+    const sb = $('#f-stop');
+    if (sb) sb.onclick = () => {
+      $('#f-mode').value = st.how === '步行' ? 'walk' : (/巴士|迴/.test(st.how || '') ? 'bus' : (st.how ? 'other' : ''));
+      $('#f-min').value = st.min || '';
+      $('#f-cost').value = st.cost || '';
+      $('#f-mnote').value = st.how === '步行' ? st.name : [st.how, '「' + st.name + '」下車', st.note].filter(Boolean).join('・');
+      toast('已套用，從其他地方出發的話記得修改');
+    };
     $('#f-pedit').onclick = () => {
       const draft = read();
       placeForm(id, () => itemForm(draft, onSave, title), () => itemForm(draft, onSave, title));
@@ -420,6 +436,13 @@ function placeForm(id, after, cancel) {
     <label>座標（緯度, 經度）<span class="sub">　路線更準，連結裡有座標會自動抓</span></label>
     <input id="p-ll" value="${p.ll ? p.ll.join(', ') : ''}" placeholder="36.5624, 136.6626">
     <div class="sub" style="margin-top:4px">都不填的話，儲存後會用地址或名稱自動查大概位置。</div>
+    <label>🚏 最近站牌<span class="sub">　從金澤站出發的搭法，行程裡可以一鍵套用</span></label>
+    <input id="p-stop" value="${esc((p.stop && p.stop.name) || '')}" placeholder="例：兼六園下">
+    <div class="row2" style="margin-top:6px">
+      <input id="p-how" value="${esc((p.stop && p.stop.how) || '')}" placeholder="搭法，例：周遊巴士右迴">
+      <div class="row2"><input id="p-smin" inputmode="numeric" value="${esc((p.stop && p.stop.min) || '')}" placeholder="分鐘"><input id="p-scost" value="${esc((p.stop && p.stop.cost) || '')}" placeholder="¥220"></div>
+    </div>
+    <input id="p-snote" value="${esc((p.stop && p.stop.note) || '')}" placeholder="補充，例：下車再走約 5 分" style="margin-top:6px">
     <label>地址</label><input id="p-addr" value="${esc(p.addr || '')}" placeholder="例：上近江町 50">
     <div class="row2">
       <div><label>營業時間</label><input id="p-hours" value="${esc(p.hours || '')}" placeholder="9:00–17:00"></div>
@@ -443,6 +466,7 @@ function placeForm(id, after, cancel) {
     const v = k => $('#p-' + k).value.trim();
     if (!v('name')) { toast('請輸入名稱'); return; }
     const out = { ...p, name: v('name'), cat: v('cat'), link: v('link'), addr: v('addr'), hours: v('hours'), closed: v('closed'), pay: v('pay'), price: v('price'), note: v('note') };
+    out.stop = v('stop') ? { name: v('stop'), how: v('how'), min: (v('smin').match(/\d+/) || [''])[0], cost: v('scost'), note: v('snote') } : null;
     const ll = parseLL(v('ll')) || parseLL(v('link'));
     if (ll) { out.ll = ll; delete out.llAuto; } else delete out.ll;
     Object.keys(out).forEach(k => { if (out[k] === '') delete out[k]; });
@@ -940,7 +964,7 @@ function placesPage() {
   <button class="btn block" data-act="placeadd" style="margin-bottom:12px">＋ 新增地點</button>
   <div class="card">${Object.entries(allPlaces()).filter(([, p]) => p.cat !== 'transport').map(([k, p]) => `
     <div class="lrow"><div class="body"><div>${esc(p.name)}${k.startsWith('my_') ? '<span class="tag">自訂</span>' : (myPlaces[k] ? '<span class="tag">已修改</span>' : '')}</div>
-      <div class="meta">${PCATS[p.cat] || ''}${p.ll ? '' : '・<span class="warn">無座標</span>'}${p.link ? '・有 Google 連結' : ''}</div></div>
+      <div class="meta">${PCATS[p.cat] || ''}${p.stop && p.stop.name ? '・🚏 ' + esc(p.stop.name) : ''}${p.ll ? '' : '・<span class="warn">無座標</span>'}${p.link ? '・有 Google 連結' : ''}</div></div>
       <button class="btn ghost sm" data-act="placeedit" data-id="${k}">編輯</button></div>`).join('')}</div>`;
 }
 function cloudLine() {

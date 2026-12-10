@@ -2,7 +2,8 @@
 // App 第一次打開時會複製這份到手機；之後在 App 內的修改存在手機裡。
 // 改完這個檔案後，若要套用到手機：App →「更多」→「重設為預設行程」。
 // who：'both' 兩人、'a' 凱婷、'b' 詩婷
-// ll：[緯度, 經度]，分布圖用（大概位置，可在 App 內修正）
+// ll：[緯度, 經度]，Google 路線用（大概位置，可在 App 內修正）
+// stop：最近的巴士站，how／min／cost 是從金澤站出發的搭法（整理自 hokuriku.letsgojp.com）
 
 const TRIP = {
   version: 1,
@@ -46,25 +47,25 @@ const TRIP = {
     komatsu:   { name: '小松機場', cat: 'transport', q: '小松空港' , ll: [36.3946, 136.4069] },
     stationW:  { name: '金澤站西口（機場巴士）', cat: 'transport', q: '金沢駅 西口 バス乗り場' , ll: [36.5782, 136.6466] },
     hotel:     { name: 'Smile Hotel Premium 金澤', cat: 'hotel', q: 'スマイルホテルプレミアム金沢', note: '暫定' },
-    owndays:   { name: 'OWNDAYS 香林坊', cat: 'shop', hours: '10:00–20:00', q: 'OWNDAYS 香林坊' , ll: [36.5612, 136.6538] },
+    owndays:   { name: 'OWNDAYS 香林坊', cat: 'shop', hours: '10:00–20:00', q: 'OWNDAYS 香林坊' , ll: [36.5612, 136.6538] , stop: { name: '香林坊', how: '周遊巴士左迴', min: '10', cost: '¥220' } },
     jade:      { name: '肉匠 Jade 金澤', cat: 'food', q: '肉匠 Jade 金沢' },
-    kenrokuen: { name: '兼六園', cat: 'sight', note: '冬季雪吊', q: '兼六園' , ll: [36.5624, 136.6626] },
-    castle:    { name: '金澤城公園', cat: 'sight', q: '金沢城公園' , ll: [36.5652, 136.6594] },
-    museum:    { name: '金澤 21 世紀美術館', cat: 'sight', hours: '週五開到 20:00', q: '金沢21世紀美術館' , ll: [36.5608, 136.6583] },
-    nagamachi: { name: '長町武家屋敷', cat: 'sight', q: '長町武家屋敷跡' , ll: [36.5628, 136.6505] },
-    higashide: { name: '東出珈琲店', cat: 'cafe', addr: '十間町 42', hours: '9:00–18:00', closed: '週三、週日', note: '起司舒芙蕾、布丁', q: '東出珈琲店 金沢' , ll: [36.5697, 136.6556] },
-    oyama:     { name: '尾山神社', cat: 'sight', q: '尾山神社' , ll: [36.5655, 136.6553] },
+    kenrokuen: { name: '兼六園', cat: 'sight', note: '冬季雪吊', q: '兼六園' , ll: [36.5624, 136.6626] , stop: { name: '兼六園下', how: '周遊巴士右迴', min: '18', cost: '¥220' } },
+    castle:    { name: '金澤城公園', cat: 'sight', q: '金沢城公園' , ll: [36.5652, 136.6594] , stop: { name: '兼六園下（石川門向い）', how: '周遊巴士右迴', min: '18', cost: '¥220' } },
+    museum:    { name: '金澤 21 世紀美術館', cat: 'sight', hours: '週五開到 20:00', q: '金沢21世紀美術館' , ll: [36.5608, 136.6583] , stop: { name: '廣坂', how: '周遊巴士右迴', min: '21', cost: '¥220' } },
+    nagamachi: { name: '長町武家屋敷', cat: 'sight', q: '長町武家屋敷跡' , ll: [36.5628, 136.6505] , stop: { name: '香林坊', how: '周遊巴士左迴', min: '10', cost: '¥220', note: '下車再走約 5 分' } },
+    higashide: { name: '東出珈琲店', cat: 'cafe', addr: '十間町 42', hours: '9:00–18:00', closed: '週三、週日', note: '起司舒芙蕾、布丁', q: '東出珈琲店 金沢' , ll: [36.5697, 136.6556] , stop: { name: '武藏之辻', how: '周遊巴士（左右迴都可）', min: '6', cost: '¥220' } },
+    oyama:     { name: '尾山神社', cat: 'sight', q: '尾山神社' , ll: [36.5655, 136.6553] , stop: { name: '南町・尾山神社', how: '周遊巴士左迴', min: '8', cost: '¥220' } },
     daimyo:    { name: '加賀料理 大名茶家', cat: 'food', addr: '此花町 7-5', hours: '午餐 11:30–14:30（L.O. 13:45）', price: '迷你會席「友禪」¥2,530', note: '必點：鴨治部煮、寒鰤生魚片', q: '大名茶家 金沢' , ll: [36.5745, 136.6527] },
-    tsuchiya:  { name: '土家', cat: 'cafe', addr: '主計町 2-3', hours: '待確認', note: '百年町家咖啡廳', q: '土家 主計町 金沢' , ll: [36.5717, 136.6612] },
+    tsuchiya:  { name: '土家', cat: 'cafe', addr: '主計町 2-3', hours: '待確認', note: '百年町家咖啡廳', q: '土家 主計町 金沢' , ll: [36.5717, 136.6612] , stop: { name: '橋場町', how: '周遊巴士右迴', min: '12', cost: '¥220' } },
     manten:    { name: '滿天の湯 金澤店', cat: 'sight', note: '溫泉', q: '満天の湯 金沢店' },
-    uguisu:    { name: '麵屋鶯', cat: 'food', addr: '片町 1-5-32', hours: '18:00–02:00', closed: '週日', pay: '只收現金', q: '麺屋 鶯 金沢' , ll: [36.5603, 136.6519] },
+    uguisu:    { name: '麵屋鶯', cat: 'food', addr: '片町 1-5-32', hours: '18:00–02:00', closed: '週日', pay: '只收現金', q: '麺屋 鶯 金沢' , ll: [36.5603, 136.6519] , stop: { name: '片町', how: '周遊巴士左迴', min: '12', cost: '¥220' } },
     plaza:     { name: 'プラザ樹', cat: 'cafe', addr: '尾山町 6-22', hours: '9:00–17:00', closed: '週六、週日', note: '昭和純喫茶', q: 'プラザ樹 金沢' , ll: [36.5659, 136.6545] },
-    mamezara:  { name: '豆皿茶屋', cat: 'food', addr: '金澤城公園 鶴之丸休憩館', hours: '11:00–16:00', price: '姬皿御膳 ¥2,200', q: '豆皿茶屋 金沢城' , ll: [36.5641, 136.6601] },
-    fumuroya:  { name: '加賀麩 不室屋 金澤百番街店', cat: 'shop', addr: '金澤站內', note: '伴手禮', q: '不室屋 金沢百番街' , ll: [36.5778, 136.6484] },
+    mamezara:  { name: '豆皿茶屋', cat: 'food', addr: '金澤城公園 鶴之丸休憩館', hours: '11:00–16:00', price: '姬皿御膳 ¥2,200', q: '豆皿茶屋 金沢城' , ll: [36.5641, 136.6601] , stop: { name: '兼六園下（石川門向い）', how: '周遊巴士右迴', min: '18', cost: '¥220', note: '在金澤城公園內' } },
+    fumuroya:  { name: '加賀麩 不室屋 金澤百番街店', cat: 'shop', addr: '金澤站內', note: '伴手禮', q: '不室屋 金沢百番街' , ll: [36.5778, 136.6484] , stop: { name: '金澤站內', how: '步行', min: '', cost: '' } },
     morimori:  { name: 'もりもり寿司', cat: 'food', note: '可吃到比較少見的品項', q: 'もりもり寿し 金沢' },
     lemusee:   { name: 'Le Musée de H', cat: 'cafe', note: '甜點有層次', q: 'Le Musee de H 金沢' },
     manpuku:   { name: '能登牛 萬福', cat: 'food', q: '能登牛 萬福 金沢' },
-    sugi:      { name: 'SUGI 藥局 片町 KIRARA 店', cat: 'shop', q: 'スギ薬局 片町きらら' , ll: [36.5604, 136.6513] }
+    sugi:      { name: 'SUGI 藥局 片町 KIRARA 店', cat: 'shop', q: 'スギ薬局 片町きらら' , ll: [36.5604, 136.6513] , stop: { name: '片町', how: '周遊巴士左迴', min: '12', cost: '¥220' } }
   },
 
   days: [

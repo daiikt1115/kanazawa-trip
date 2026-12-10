@@ -7,11 +7,18 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const clone = o => JSON.parse(JSON.stringify(o));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const QS = new URLSearchParams(location.search);
-const VIEWMODE = !!(QS.get('view') || QS.get('v'));  // 唯讀分享連結
+const VIEWMODE = !!(QS.get('view') || QS.get('v'));
+const STATE_KEYS = ['plan', 'places', 'transport', 'extras', 'checks', 'glists'];  // 同一個人的裝置之間同步  // 唯讀分享連結
 let viewBy = '';
 const LS = {
   get(k, d) { try { const v = localStorage.getItem('kz_' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
-  set(k, v) { if (VIEWMODE) return; try { localStorage.setItem('kz_' + k, JSON.stringify(v)); } catch (e) { toast('儲存失敗：瀏覽器空間不足或被封鎖'); } }
+  set(k, v) {
+    if (VIEWMODE) return;
+    if (STATE_KEYS.includes(k) && !LS.quiet) {
+      try { const st = JSON.parse(localStorage.getItem('kz_stamps') || '{}'); st[k] = Date.now(); localStorage.setItem('kz_stamps', JSON.stringify(st)); } catch (e) {}
+      if (typeof scheduleSync === 'function') setTimeout(() => scheduleSync(), 0);
+    }
+    try { localStorage.setItem('kz_' + k, JSON.stringify(v)); } catch (e) { toast('儲存失敗：瀏覽器空間不足或被封鎖'); } }
 };
 const WD = ['日', '一', '二', '三', '四', '五', '六'];
 const parseDate = s => new Date(s + 'T00:00:00');
@@ -841,6 +848,7 @@ async function syncNow(manual) {
     expenses = mergeKind('expenses', expenses, e1.items || []); LS.set('expenses', expenses);
     const s1 = await callCloud({ action: 'sync', kind: 'shop', owner: me, items: send('shop', shop) });
     shop = mergeKind('shop', shop, s1.items || []); LS.set('shop', shop);
+    await syncState();
     LS.set('tombs', tombs);
     cloud.last = Date.now(); LS.set('cloud', cloud); syncErr = ''; scheduleShare();
     if (manual) toast('已同步');
@@ -851,7 +859,7 @@ async function syncNow(manual) {
     syncing = false;
     const page = (location.hash.slice(1) || 'home').split('/')[0];
     const busy = !$('#modal').classList.contains('hidden') || (document.activeElement && document.activeElement.closest && document.activeElement.closest('#app input'));
-    if (['money', 'shop', 'more'].includes(page) && !busy) render(true);
+    if ((stateChanged || ['money', 'shop', 'more'].includes(page)) && !busy) { stateChanged = false; render(true); }
   }
 }
 function syncBadge() {
@@ -859,6 +867,27 @@ function syncBadge() {
   const d = cloud.last ? new Date(cloud.last) : null;
   const t = d ? `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '尚未';
   return `<div class="syncbar ${syncErr ? 'err' : ''}">☁ ${syncErr ? '同步失敗：' + esc(syncErr) : '已同步 ' + t}　<a href="#" data-act="syncnow">立即同步</a></div>`;
+}
+
+// 行程、地點、交通、清單：同一個人的裝置之間同步（整份資料，最後修改的為準）
+function stateGet(k) { return { plan, places: myPlaces, transport, extras, checks, glists }[k]; }
+function stateApply(k, v) {
+  if (k === 'plan') plan = v; else if (k === 'places') myPlaces = v; else if (k === 'transport') transport = v;
+  else if (k === 'extras') extras = v; else if (k === 'checks') checks = v; else if (k === 'glists') glists = v;
+  LS.quiet = true; LS.set(k, v); LS.quiet = false;
+}
+let stateChanged = false;
+async function syncState() {
+  const st = LS.get('stamps', {});
+  const stamp = k => st[k] != null ? st[k] : (localStorage.getItem('kz_' + k) != null ? 1 : -1);
+  const items = STATE_KEYS.map(k => ({ id: me + ':' + k, updated: stamp(k), value: stateGet(k) }));
+  const j = await callCloud({ action: 'sync', kind: 'state', owner: me, items });
+  (j.items || []).forEach(it => {
+    const k = String(it.id || '').split(':')[1];
+    if (!STATE_KEYS.includes(k) || it.value == null) return;
+    if ((it.updated || 0) > stamp(k)) { stateApply(k, it.value); st[k] = it.updated; stateChanged = true; }
+  });
+  LS.quiet = true; LS.set('stamps', st); LS.quiet = false;
 }
 
 // ---------- 備份全部資料 ----------

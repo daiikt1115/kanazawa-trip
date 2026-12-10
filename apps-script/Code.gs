@@ -1,5 +1,5 @@
 /**
- * 金澤 2026 PWA 雲端同步（花費、購物清單，每人各自一份）
+ * 金澤 2026 PWA 雲端同步（花費、購物清單、行程資料，每人各自一份）
  *
  * 設定：專案設定（齒輪）→ 指令碼屬性 → 新增
  *   TRIP_CODE = 你們自己取的旅行代碼（例：kanazawa-1217-xxxx）
@@ -12,7 +12,9 @@ const KINDS = {
   expenses: { sheet: '花費', extra: ['日期', '類別', '品項', '日圓'],
               row: it => [it.date || '', it.cat || '', it.title || '', it.yen || ''] },
   shop:     { sheet: '購物', extra: ['品名', '數量', '預算', '實付', '已買', '幫誰買'],
-              row: it => [it.name || '', it.qty || '', it.budget || '', it.actual || '', it.done ? '✓' : '', it.for || ''] }
+              row: it => [it.name || '', it.qty || '', it.budget || '', it.actual || '', it.done ? '✓' : '', it.for || ''] },
+  state:    { sheet: '行程資料', extra: ['項目'],
+              row: it => [String(it.id || '').split(':')[1] || ''] }
 };
 const BASE = ['id', 'owner', 'updated', 'deleted', 'json'];  // owner：a = 凱婷、b = 詩婷
 

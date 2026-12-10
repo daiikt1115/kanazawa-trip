@@ -61,7 +61,7 @@ const TRIP = {
     uguisu:    { name: '麵屋鶯', cat: 'food', addr: '片町 1-5-32', hours: '18:00–02:00', closed: '週日', pay: '只收現金', q: '麺屋 鶯 金沢' , ll: [36.5603, 136.6519] , stop: { name: '片町', how: '周遊巴士左迴', min: '12', cost: '¥220' } },
     plaza:     { name: 'プラザ樹', cat: 'cafe', addr: '尾山町 6-22', hours: '9:00–17:00', closed: '週六、週日', note: '昭和純喫茶', q: 'プラザ樹 金沢' , ll: [36.5659, 136.6545] },
     mamezara:  { name: '豆皿茶屋', cat: 'food', addr: '金澤城公園 鶴之丸休憩館', hours: '11:00–16:00', price: '姬皿御膳 ¥2,200', q: '豆皿茶屋 金沢城' , ll: [36.5641, 136.6601] , stop: { name: '兼六園下（石川門向い）', how: '周遊巴士右迴', min: '18', cost: '¥220', note: '在金澤城公園內' } },
-    fumuroya:  { name: '加賀麩 不室屋 金澤百番街店', cat: 'shop', addr: '金澤站內', note: '伴手禮', q: '不室屋 金沢百番街' , ll: [36.5778, 136.6484] , stop: { name: '金澤站內', how: '步行', min: '', cost: '' } },
+    fumuroya:  { name: '加賀麩 不室屋 金澤百番街店', cat: 'souvenir', addr: '金澤站內', note: '伴手禮', q: '不室屋 金沢百番街' , ll: [36.5778, 136.6484] , stop: { name: '金澤站內', how: '步行', min: '', cost: '' } },
     morimori:  { name: 'もりもり寿司', cat: 'food', note: '可吃到比較少見的品項', q: 'もりもり寿し 金沢' },
     lemusee:   { name: 'Le Musée de H', cat: 'cafe', note: '甜點有層次', q: 'Le Musee de H 金沢' },
     manpuku:   { name: '能登牛 萬福', cat: 'food', q: '能登牛 萬福 金沢' },

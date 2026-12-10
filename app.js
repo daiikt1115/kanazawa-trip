@@ -57,7 +57,7 @@ const ui = { day: 0, mine: false, edit: false, shopBy: 'store', delMode: null, s
 const delOn = k => ui.delMode === k;
 const delBtn = k => `<button class="chip ${delOn(k) ? 'on' : ''}" data-act="delmode" data-k="${k}">${delOn(k) ? '取消刪除' : '🗑 刪除'}</button>`;
 const selMark = id => `<span class="selbox ${ui.sel.has(id) ? 'on' : ''}">${ui.sel.has(id) ? '✓' : ''}</span>`;
-const delBar = k => delOn(k) ? `<div style="height:70px"></div><div class="delbar"><button class="btn ghost" data-act="delcancel">取消</button><button class="btn danger" data-act="delgo" ${ui.sel.size ? '' : 'disabled'}>刪除已選（${ui.sel.size}）</button></div>` : '';
+const delBar = k => delOn(k) ? `<div style="height:70px"></div><div class="delbar"><button class="btn ghost" data-act="delcancel">取消</button><button class="btn danger" data-act="delgo" ${ui.sel.size ? '' : 'disabled'}>${/^ex:(eat|souvenir)$/.test(k) ? '移除' : '刪除'}已選（${ui.sel.size}）</button></div>` : '';
 let shop = LS.get('shop', []);
 let tombs = LS.get('tombs', { expenses: {}, shop: {} });
 let cloud = LS.get('cloud', { url: '', code: '', last: 0 });
@@ -379,7 +379,7 @@ function itemForm(it, onSave, title) {
 }
 
 // ---------- 地點（自訂／修改）----------
-const PCATS = { food: '餐廳', cafe: '咖啡・甜點', sight: '景點', shop: '購物', hotel: '住宿', other: '其他' };
+const PCATS = { food: '餐廳', cafe: '咖啡・甜點', sight: '景點', shop: '購物', souvenir: '伴手禮店', hotel: '住宿', other: '其他' };
 function parseLL(s) {
   if (!s) return null;
   const pats = [/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/, /@(-?\d+\.\d+),(-?\d+\.\d+)/, /[?&](?:q|ll|query|destination)=(-?\d+\.\d+)(?:,|%2C)\s*(-?\d+\.\d+)/i, /^\s*\(?\s*(-?\d+\.\d+)\s*[, ]\s*(-?\d+\.\d+)\s*\)?\s*$/];
@@ -945,9 +945,28 @@ function exStatus(x) {
   for (let i = 0; i < plan.days.length; i++) if (plan.days[i].items.some(it => !it.place && it.name === x.name)) return `DAY ${i + 1}`;
   return plan.pool.some(it => !it.place && it.name === x.name) ? '待排' : '';
 }
+// 可吃、伴手禮：依地點類別自動出現；可能要去：手動
+const AUTO_CATS = { eat: ['food', 'cafe'], souvenir: ['souvenir'] };
+function exItems(key) {
+  const hidden = new Set(((extras.hidden || {})[key]) || []);
+  const manual = extras[key] || [];
+  const out = [], byPlace = {};
+  (AUTO_CATS[key] || []).length && Object.entries(allPlaces()).forEach(([pid, p]) => {
+    if (!AUTO_CATS[key].includes(p.cat) || hidden.has(pid)) return;
+    const x = { id: 'p:' + pid, place: pid, auto: true };
+    byPlace[pid] = x; out.push(x);
+  });
+  manual.forEach(m => {
+    if (m.place && byPlace[m.place]) { if (m.note) byPlace[m.place].note = m.note; return; }
+    if (m.place && hidden.has(m.place)) return;
+    out.push(m);
+  });
+  return out;
+}
 function listPage(key) {
   if (!LISTS[key]) key = 'souvenir';
-  const list = extras[key] || [];
+  const list = exItems(key);
+  const nHidden = (((extras.hidden || {})[key]) || []).length;
   return `
   <a class="back" href="#more">‹ 更多</a>
   <div style="display:flex;justify-content:space-between;align-items:center"><h2 style="margin-top:0">${LISTS[key]}</h2>${list.length ? delBtn('ex:' + key) : ''}</div>
@@ -958,7 +977,8 @@ function listPage(key) {
       ${st ? '' : `<button class="btn ghost sm" data-act="topool" data-k="${key}" data-id="${x.id}">加入待排</button>`}</div>`;
   }).join('') || '<div class="empty">還沒有項目</div>'}</div>
   ${delOn('ex:' + key) ? delBar('ex:' + key) : `<button class="btn block" data-act="exadd" data-k="${key}">＋ 新增</button>
-  <div class="sub" style="text-align:center;margin-top:8px">點名稱可以編輯</div>`}`;
+  <div class="sub" style="text-align:center;margin-top:8px">${AUTO_CATS[key] ? `類別是「${AUTO_CATS[key].map(c => PCATS[c]).join('」「')}」的地點會自動出現・` : ''}點名稱可以編輯</div>
+  ${nHidden ? `<div class="sublink"><a href="#" data-act="exunhide" data-k="${key}">已隱藏 ${nHidden} 個地點，全部顯示</a></div>` : ''}`}`;
 }
 function exForm(key, x) {
   const isNew = !x;
@@ -1259,26 +1279,40 @@ document.addEventListener('click', e => {
     case 'expadd': expForm(); break;
     case 'expedit': expForm(expenses.find(x => x.id === el.dataset.id)); break;
     case 'topool': {
-      const x = (extras[el.dataset.k] || []).find(y => y.id === el.dataset.id); if (!x) break;
+      const x = exItems(el.dataset.k).find(y => y.id === el.dataset.id); if (!x) break;
       const it = { id: uid(), who: 'both' };
       if (x.place) it.place = x.place; else it.name = x.name;
       if (x.note) it.note = x.note;
       plan.pool.push(it); savePlan(); toast('已加入待排'); render(true); break;
     }
     case 'exadd': exForm(el.dataset.k); break;
-    case 'exedit': exForm(el.dataset.k, (extras[el.dataset.k] || []).find(y => y.id === el.dataset.id)); break;
+    case 'exedit': {
+      const id = el.dataset.id;
+      if (id.startsWith('p:')) placeForm(id.slice(2));
+      else exForm(el.dataset.k, (extras[el.dataset.k] || []).find(y => y.id === id));
+      break;
+    }
+    case 'exunhide': { e.preventDefault(); extras.hidden = extras.hidden || {}; extras.hidden[el.dataset.k] = []; saveExtras(); render(true); break; }
     case 'cloudform': cloudForm(); break;
     case 'glistform': glistForm(); break;
     case 'delmode': ui.delMode = delOn(el.dataset.k) ? null : el.dataset.k; ui.sel.clear(); render(true); break;
     case 'delcancel': ui.delMode = null; ui.sel.clear(); render(true); break;
     case 'delgo': {
       const n = ui.sel.size; if (!n) break;
-      if (!confirm(`確定刪除 ${n} 項？`)) break;
+      if (!confirm(/^ex:(eat|souvenir)$/.test(ui.delMode) ? `從清單移除 ${n} 項？地點本身不會刪除。` : `確定刪除 ${n} 項？`)) break;
       const k = ui.delMode, ids = ui.sel;
       if (k === 'shop') { ids.forEach(id => markDeleted('shop', id)); shop = shop.filter(x => !ids.has(x.id)); saveShop(); }
       else if (k === 'exp') { ids.forEach(id => markDeleted('expenses', id)); expenses = expenses.filter(x => !ids.has(x.id)); saveExp(); }
       else if (k === 'tr') { transport = transport.filter(x => !ids.has(x.id)); LS.set('transport', transport); }
-      else if (k.startsWith('ex:')) { const key = k.slice(3); extras[key] = (extras[key] || []).filter(x => !ids.has(x.id)); saveExtras(); }
+      else if (k.startsWith('ex:')) {
+        const key = k.slice(3);
+        extras.hidden = extras.hidden || {};
+        const hid = new Set(extras.hidden[key] || []);
+        ids.forEach(id => { if (id.startsWith('p:')) hid.add(id.slice(2)); });
+        extras.hidden[key] = [...hid];
+        extras[key] = (extras[key] || []).filter(x => !ids.has(x.id));
+        saveExtras();
+      }
       ui.delMode = null; ui.sel = new Set(); toast(`已刪除 ${n} 項`); render(true); break;
     }
     case 'setme': me = el.dataset.w; LS.set('me', me); toast(`這支手機是 ${whoName(me)} 的`); scheduleSync(); render(true); break;

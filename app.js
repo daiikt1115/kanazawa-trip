@@ -92,7 +92,11 @@ const P = id => (id && (myPlaces[id] || ((VIEWMODE && !viewFull) ? TRIP.places[i
 const placeHref = p => p.link || mapUrl(p.q || p.name);
 const savePlaces = () => { LS.set('places', myPlaces); scheduleShare(); };
 const itemHref = it => { const p = P(it.place); if (p) return placeHref(p); const q = itemQuery(it); return q ? mapUrl(q) : ''; };
-const itemLL = it => { const p = P(it.place); return p && p.ll ? p.ll : (it.ll || null); };
+// 店家：kind = 'store'，in = 所在地點 id；店家沒座標時用所在地點的座標
+const isStore = p => !!(p && p.kind === 'store');
+const parentOf = p => { if (!isStore(p) || !p.in) return null; const q = P(p.in); return q && !isStore(q) ? q : null; };
+const placeLL = p => (p && (p.ll || (parentOf(p) || {}).ll)) || null;
+const itemLL = it => { const p = P(it.place); return placeLL(p) || (it.ll || null); };
 const itemName = it => it.name || (P(it.place) || {}).name || '（未命名）';
 const itemQuery = it => it.q || (P(it.place) ? (P(it.place).q || P(it.place).name) : (it.name ? it.name + ' 金沢' : ''));
 const whoName = w => w === 'a' ? names[0] : w === 'b' ? names[1] : '兩人';
@@ -456,14 +460,30 @@ function removePlaces(ids) {
   let shopChanged = false;
   shop.forEach(s => { if (ids.has(s.place)) { s.store = (P(s.place) || {}).name; s.place = ''; s.updated = Date.now(); shopChanged = true; } });
   Object.keys(extras).forEach(k => { if (Array.isArray(extras[k])) extras[k] = extras[k].filter(x => !ids.has(x.place)); });
+  // 底下的店家改成獨立的店；原本借用地點座標的，把座標留給店家
+  Object.entries(myPlaces).forEach(([k, p]) => {
+    if (ids.has(k) || !isStore(p) || !ids.has(p.in)) return;
+    const par = myPlaces[p.in];
+    if (!p.ll && par && par.ll) { p.ll = par.ll.slice(); p.llAuto = true; }
+    delete p.in;
+  });
   ids.forEach(id => delete myPlaces[id]);
   savePlan(); savePlaces(); saveExtras(); if (shopChanged) saveShop();
 }
-function placeForm(id, after, cancel) {
+function placeForm(id, after, cancel, preset) {
   const isNew = !id;
-  const p = id ? P(id) : { name: '', cat: 'food' };
-  openModal(isNew ? '新增地點' : '編輯地點', `
-    <label>名稱</label><input id="p-name" value="${esc(p.name)}" placeholder="例：近江町市場">
+  const p = id ? P(id) : { name: '', cat: 'food', ...(preset || {}) };
+  const kids = id ? Object.values(myPlaces).filter(q => isStore(q) && q.in === id).length : 0;
+  const parentOpts = Object.entries(allPlaces()).filter(([k, q]) => k !== id && !isStore(q) && q.cat !== 'transport')
+    .sort(([, a], [, b]) => a.name.localeCompare(b.name, 'zh-Hant'))
+    .map(([k, q]) => `<option value="${k}" ${p.in === k ? 'selected' : ''}>${esc(q.name)}</option>`).join('');
+  openModal(isNew ? (isStore(p) ? '新增店家' : '新增地點') : (isStore(p) ? '編輯店家' : '編輯地點'), `
+    <label>名稱</label><input id="p-name" value="${esc(p.name)}" placeholder="${isStore(p) ? '例：大口水產' : '例：近江町市場'}">
+    <label>類型</label>
+    <div class="seg" id="p-kind"><button type="button" data-k="">📍 地點</button><button type="button" data-k="store" ${kids ? 'disabled' : ''}>🏬 店家</button></div>
+    <div class="sub" style="margin-top:4px">${kids ? `底下有 ${kids} 間店家，不能改成店家` : '地點：市場、車站、商店街、景點；店家：地點裡面的一間店'}</div>
+    <div id="p-inbox"><label>所在地點<span class="sub">　店家沒填座標時會用這個地點的座標</span></label>
+      <select id="p-in"><option value="">（獨立的店）</option>${parentOpts}</select></div>
     <label>類別</label><select id="p-cat">${Object.entries(PCATS).map(([k, v]) => `<option value="${k}" ${p.cat === k ? 'selected' : ''}>${v}</option>`).join('')}${p.cat === 'transport' ? '<option value="transport" selected>交通</option>' : ''}</select>
     <label>Google 地圖連結（貼上分享連結，會自動填名稱和座標）</label><input id="p-link" value="${esc(p.link || '')}" placeholder="https://maps.app.goo.gl/…">
     <div class="sub" id="p-auto" style="margin-top:4px"></div>
@@ -494,19 +514,27 @@ function placeForm(id, after, cancel) {
     </div>
     ${!isNew ? '<div class="sublink"><a href="#" id="p-del" class="warn">刪除這個地點</a></div>' : ''}`);
   const c = $('#p-cancel'); if (c) c.onclick = () => { closeModal(); if (cancel) cancel(); };
+  let kind = isStore(p) && !kids ? 'store' : '';
+  const setKind = k => {
+    kind = k;
+    document.querySelectorAll('#p-kind button').forEach(b => b.classList.toggle('on', b.dataset.k === k));
+    $('#p-inbox').classList.toggle('hidden', k !== 'store');
+  };
+  document.querySelectorAll('#p-kind button').forEach(b => b.onclick = () => { if (!b.disabled) setKind(b.dataset.k); });
+  setKind(kind);
   let autoT = null;
   $('#p-link').oninput = () => { clearTimeout(autoT); autoT = setTimeout(() => autoFillPlace(), 400); };
   $('#p-save').onclick = () => {
     const v = k => $('#p-' + k).value.trim();
     if (!v('name')) { toast('請輸入名稱'); return; }
-    const out = { ...p, name: v('name'), cat: v('cat'), link: v('link'), addr: v('addr'), hours: v('hours'), closed: v('closed'), pay: v('pay'), price: v('price'), note: v('note') };
+    const out = { ...p, name: v('name'), kind, in: kind === 'store' ? v('in') : '', cat: v('cat'), link: v('link'), addr: v('addr'), hours: v('hours'), closed: v('closed'), pay: v('pay'), price: v('price'), note: v('note') };
     out.stop = v('stop') ? { name: v('stop'), how: v('how'), min: (v('smin').match(/\d+/) || [''])[0], cost: v('scost'), note: v('snote') } : null;
     const ll = parseLL(v('ll')) || parseLL(v('link'));
     if (ll) { out.ll = ll; delete out.llAuto; } else delete out.ll;
     Object.keys(out).forEach(k => { if (out[k] === '') delete out[k]; });
     const nid = id || 'p_' + uid();
     myPlaces[nid] = out; savePlaces(); closeModal();
-    if (!out.ll) geocode(nid);
+    if (!placeLL(out)) geocode(nid);
     if (after) after(nid); else render(true);
   };
   const back = () => { closeModal(); if (cancel) cancel(); else render(true); };
@@ -732,14 +760,22 @@ function expForm(e) {
 
 // ---------- 購物清單 ----------
 const saveShop = () => { LS.set('shop', shop); scheduleSync(); scheduleShare(); };
-const shopStore = s => (P(s.place) ? P(s.place).name : '') || s.store || '未指定店家';
+// 分組：地點 → 店家。選店家就歸到所在地點底下；自己打的店名自成一組
+const shopGroup = s => {
+  const p = P(s.place);
+  if (!p) return { key: 't:' + (s.store || ''), name: s.store || '未指定店家', sub: '' };
+  const par = parentOf(p);
+  if (par) return { key: p.in, name: par.name, sub: p.name, place: par };
+  return { key: s.place, name: p.name, sub: '', place: p };
+};
+const shopWhere = s => { const g = shopGroup(s); return g.sub ? g.name + '・' + g.sub : g.name; };
 const shopFor = s => s.for || '自己';
 function shopRow(s) {
   const p = P(s.place);
   const meta = [];
   if (s.done && s.actual) meta.push(`實付 ${yen(s.actual)}（${twd(s.actual * rate)}）`);
   else if (s.budget) meta.push(`預算 ${yen(s.budget)}（${twd(s.budget * rate)}）`);
-  meta.push(ui.shopBy === 'store' ? '幫 ' + esc(shopFor(s)) : esc(shopStore(s)));
+  meta.push(ui.shopBy === 'store' ? '幫 ' + esc(shopFor(s)) : esc(shopWhere(s)));
   if (s.note) meta.push(esc(s.note));
   if (delOn('shop')) return `
   <div class="check selrow" data-sel="${s.id}">${selMark(s.id)}
@@ -749,22 +785,50 @@ function shopRow(s) {
   <div class="check ${s.done ? 'done' : ''}">
     <input type="checkbox" ${VIEWMODE ? 'disabled' : `data-act="shopck" data-id="${s.id}"`} ${s.done ? 'checked' : ''}>
     <span ${VIEWMODE ? '' : `data-act="shopedit" data-id="${s.id}" style="cursor:pointer"`}>${esc(s.name)}${s.qty > 1 ? ` <b>×${s.qty}</b>` : ''}<div class="meta">${meta.join('・')}</div></span>
-    ${p ? `<a class="btn ghost sm" href="${placeHref(p)}" target="_blank" rel="noopener">地圖</a>` : ''}
+    ${p && (ui.shopBy !== 'store' || parentOf(p)) ? `<a class="btn ghost sm" href="${placeHref(p)}" target="_blank" rel="noopener">地圖</a>` : ''}
   </div>`;
+}
+const doneCount = list => `${list.filter(s => s.done).length}/${list.length}`;
+function shopByPlace() {
+  const groups = {};
+  shop.forEach(s => {
+    const g = shopGroup(s);
+    const G = groups[g.key] = groups[g.key] || { name: g.name, place: g.place, items: [] };
+    G.items.push(s);
+  });
+  const rank = G => G.place ? areaOf(G.place)[0] : (G.name === '未指定店家' ? 1000 : 500);
+  const keys = Object.keys(groups).sort((a, b) => {
+    const A = groups[a], B = groups[b];
+    const ra = A.items.every(s => s.done), rb = B.items.every(s => s.done);
+    if (ra !== rb) return ra ? 1 : -1;
+    return (rank(A) - rank(B)) || A.name.localeCompare(B.name, 'zh-Hant');
+  });
+  return keys.map(k => {
+    const G = groups[k];
+    const subs = {};
+    G.items.forEach(s => (subs[shopGroup(s).sub] = subs[shopGroup(s).sub] || []).push(s));
+    const names = Object.keys(subs).sort((a, b) => (a === '' ? -1 : b === '' ? 1 : a.localeCompare(b, 'zh-Hant')));
+    const rows = list => list.slice().sort((a, b) => a.done - b.done).map(shopRow).join('');
+    const body = names.length === 1 && names[0] === '' ? rows(subs[''])
+      : names.map(n => `<div class="shopsub">${n ? '🏬 ' + esc(n) : '不限店家'}<span class="sub">${doneCount(subs[n])}</span></div>${rows(subs[n])}`).join('');
+    return `<div class="shoph"><h2>${esc(G.name)}<span class="sub">　${doneCount(G.items)}</span></h2>
+      ${G.place && !delOn('shop') ? `<a class="btn ghost sm" href="${placeHref(G.place)}" target="_blank" rel="noopener">地圖</a>` : ''}</div>
+      <div class="card">${body}</div>`;
+  }).join('');
+}
+function shopByFor() {
+  const groups = {};
+  shop.forEach(s => (groups[shopFor(s)] = groups[shopFor(s)] || []).push(s));
+  return Object.keys(groups).sort((a, b) => groups[a].every(s => s.done) - groups[b].every(s => s.done)).map(k => {
+    const list = groups[k].slice().sort((a, b) => a.done - b.done);
+    return `<h2>${esc(k)}<span class="sub">　${doneCount(list)}</span></h2>
+      <div class="card">${list.map(shopRow).join('')}</div>`;
+  }).join('');
 }
 function shopPage() {
   const done = shop.filter(s => s.done).length;
   const budget = shop.reduce((t, s) => t + (+s.budget || 0), 0);
   const actual = shop.reduce((t, s) => t + (s.done ? (+s.actual || 0) : 0), 0);
-  const keyOf = ui.shopBy === 'store' ? shopStore : shopFor;
-  const groups = {};
-  shop.forEach(s => (groups[keyOf(s)] = groups[keyOf(s)] || []).push(s));
-  const order = Object.keys(groups).sort((a, b) => {
-    const ra = groups[a].every(s => s.done), rb = groups[b].every(s => s.done);
-    if (ra !== rb) return ra ? 1 : -1;
-    if (a === '未指定店家') return 1; if (b === '未指定店家') return -1;
-    return 0;
-  });
   return `${VIEWMODE ? `<div class="viewbar">👀 ${esc(viewBy || '朋友')}的購物清單（唯讀）</div>` : syncBadge()}
   <div class="card">
     <h3>購物清單</h3>
@@ -773,24 +837,31 @@ function shopPage() {
     <div class="meta" style="margin-top:8px">預算合計 ${yen(budget)}（${twd(budget * rate)}）　實付 ${yen(actual)}（${twd(actual * rate)}）</div>
   </div>
   <div class="toolbar">
-    <button class="chip ${ui.shopBy === 'store' ? 'on' : ''}" data-act="shopby" data-by="store">依店家</button>
+    <button class="chip ${ui.shopBy === 'store' ? 'on' : ''}" data-act="shopby" data-by="store">依地點</button>
     <button class="chip ${ui.shopBy === 'for' ? 'on' : ''}" data-act="shopby" data-by="for">依幫誰買</button>
     ${shop.length && !VIEWMODE ? delBtn('shop') : ''}
   </div>
-  ${shop.length ? order.map(k => {
-    const list = groups[k].slice().sort((a, b) => a.done - b.done);
-    return `<h2>${esc(k)}<span class="sub">　${list.filter(s => s.done).length}/${list.length}</span></h2>
-      <div class="card">${list.map(shopRow).join('')}</div>`;
-  }).join('') : '<div class="empty">還沒有要買的東西</div>'}
+  ${shop.length ? (ui.shopBy === 'store' ? shopByPlace() : shopByFor()) : '<div class="empty">還沒有要買的東西</div>'}
   ${VIEWMODE ? '' : `${delOn('shop') ? delBar('shop') : '<button class="btn block" data-act="shopadd">＋ 新增要買的東西</button>'}
-  <div class="sub" style="text-align:center;margin-top:12px">點品名可以編輯・${shareInfo.id ? '唯讀連結的人也看得到這份清單' : '只有你看得到這份清單'}</div>`}`;
+  <div class="sub" style="text-align:center;margin-top:12px">點品名可以編輯・店家可以在地點管理設定屬於哪個地點・${shareInfo.id ? '唯讀連結的人也看得到這份清單' : '只有你看得到這份清單'}</div>`}`;
 }
-function shopForm(s) {
-  const isNew = !s;
+// 「在哪買」選單：有店家的地點分組列出，其他地點放後面
+function shopPlaceOpts(cur) {
+  const all = Object.entries(allPlaces()).filter(([, p]) => p.cat !== 'transport');
+  const opt = (k, label) => `<option value="${k}" ${cur === k ? 'selected' : ''}>${esc(label)}</option>`;
+  const byName = ([, a], [, b]) => a.name.localeCompare(b.name, 'zh-Hant');
+  const kidsOf = {};
+  all.forEach(([k, p]) => { if (parentOf(p)) (kidsOf[p.in] = kidsOf[p.in] || []).push([k, p]); });
+  const parents = all.filter(([k, p]) => !isStore(p) && kidsOf[k])
+    .sort((x, y) => (areaOf(x[1])[0] - areaOf(y[1])[0]) || byName(x, y));
+  const shopFirst = ([, a], [, b]) => (['shop', 'souvenir'].includes(a.cat) ? 0 : 1) - (['shop', 'souvenir'].includes(b.cat) ? 0 : 1);
+  const rest = all.filter(([k, p]) => !parentOf(p) && !kidsOf[k]).sort((x, y) => shopFirst(x, y) || byName(x, y));
+  return parents.map(([k, p]) => `<optgroup label="${esc(p.name)}">${opt(k, p.name + '（不限店家）')}${kidsOf[k].sort(byName).map(([sk, sp]) => opt(sk, '🏬 ' + sp.name)).join('')}</optgroup>`).join('')
+    + (rest.length ? `<optgroup label="${parents.length ? '其他地點・店家' : '地點・店家'}">${rest.map(([k, p]) => opt(k, (isStore(p) ? '🏬 ' : '') + p.name)).join('')}</optgroup>` : '');
+}
+function shopForm(s, forceNew) {
+  const isNew = forceNew || !s;
   s = s || { id: uid(), name: '', qty: 1, budget: '', place: '', store: '', for: '', note: '', done: false, actual: '' };
-  const placeOpts = Object.entries(allPlaces()).filter(([, p]) => p.cat !== 'transport')
-    .sort(([, a], [, b]) => (a.cat === 'shop' ? 0 : 1) - (b.cat === 'shop' ? 0 : 1))
-    .map(([k, p]) => `<option value="${k}" ${s.place === k ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
   const fors = [...new Set(['自己', ...shop.map(x => x.for).filter(Boolean)])];
   const stores = [...new Set(shop.map(x => x.store).filter(Boolean))];
   openModal(isNew ? '新增要買的東西' : '編輯', `
@@ -799,7 +870,7 @@ function shopForm(s) {
       <div><label>數量</label><input id="s-qty" type="number" inputmode="numeric" min="1" value="${s.qty || 1}"></div>
       <div><label>預算（日圓，總共）</label><input id="s-budget" type="number" inputmode="numeric" value="${s.budget || ''}" placeholder="0"></div>
     </div>
-    <label>在哪買</label><select id="s-place"><option value="">（自己填店名）</option>${placeOpts}</select>
+    <label>在哪買</label><select id="s-place"><option value="">（自己填店名）</option>${shopPlaceOpts(s.place)}<option value="__new">＋ 新增店家…</option></select>
     <input id="s-store" list="dl-store" value="${esc(s.store || '')}" placeholder="店名，例：近江町市場" style="margin-top:6px">
     <datalist id="dl-store">${stores.map(x => `<option value="${esc(x)}">`).join('')}</datalist>
     <label>幫誰買</label><input id="s-for" list="dl-for" value="${esc(s.for || '')}" placeholder="自己">
@@ -813,14 +884,23 @@ function shopForm(s) {
     </div>`);
   const sel = $('#s-place'), st = $('#s-store');
   const sync = () => st.classList.toggle('hidden', !!sel.value);
-  sel.onchange = sync; sync();
-  if (isNew) setTimeout(() => $('#s-name').focus(), 50);
+  let last = sel.value;
+  const read = () => ({ ...s, updated: Date.now(), name: $('#s-name').value.trim(), qty: Math.max(1, +$('#s-qty').value || 1), budget: +$('#s-budget').value || '',
+    place: sel.value === '__new' ? last : sel.value, store: (sel.value && sel.value !== '__new') ? '' : st.value.trim(), for: $('#s-for').value.trim(),
+    note: $('#s-note').value.trim(), done: $('#s-done').checked, actual: +$('#s-actual').value || '' });
+  sel.onchange = () => {
+    if (sel.value !== '__new') { last = sel.value; sync(); return; }
+    // 新增店家：所在地點預設為剛剛選的地點（或剛剛選的店家所在的地點）
+    const draft = read(); draft.place = last;
+    const lp = P(last), pin = lp ? (isStore(lp) ? (parentOf(lp) ? lp.in : '') : last) : '';
+    const back = d => shopForm(d, isNew);
+    placeForm(null, nid => back({ ...draft, place: nid, store: '' }), () => back(draft), { kind: 'store', in: pin, cat: 'shop', name: last ? '' : (draft.store || '') });
+  };
+  sync();
+  if (isNew && !s.name) setTimeout(() => $('#s-name').focus(), 50);
   $('#s-save').onclick = () => {
-    const name = $('#s-name').value.trim();
-    if (!name) { toast('請輸入品名'); return; }
-    const out = { ...s, updated: Date.now(), name, qty: Math.max(1, +$('#s-qty').value || 1), budget: +$('#s-budget').value || '', place: sel.value,
-      store: sel.value ? '' : st.value.trim(), for: $('#s-for').value.trim(), note: $('#s-note').value.trim(),
-      done: $('#s-done').checked, actual: +$('#s-actual').value || '' };
+    const out = read();
+    if (!out.name) { toast('請輸入品名'); return; }
     const i = shop.findIndex(x => x.id === out.id);
     if (i >= 0) shop[i] = out; else shop.push(out);
     saveShop(); closeModal(); render(true);
@@ -1064,10 +1144,11 @@ const AREAS = [
   ['兼六園・金澤城・美術館', 36.5630, 136.6605], ['香林坊・片町・長町', 36.5610, 136.6525]
 ];
 function areaOf(p) {
-  if (!p || !p.ll) return [99, '無座標'];
+  const ll = placeLL(p);
+  if (!ll) return [99, '無座標'];
   let best = [AREAS.length, '其他', 1e9];
   AREAS.forEach(([n, la, lo], i) => {
-    const d = Math.hypot((p.ll[0] - la) * 111, (p.ll[1] - lo) * 89.5);
+    const d = Math.hypot((ll[0] - la) * 111, (ll[1] - lo) * 89.5);
     if (d < best[2] && d < 1.2) best = [i, n, d];
   });
   return [best[0], best[1]];
@@ -1091,7 +1172,7 @@ function placeRows() {
   return rows;
 }
 const sortChips = () => [['cat', '依類別'], ['area', '依地區'], ['name', '依名稱']].map(([v, t]) => `<button class="chip ${ui.placeSort === v ? 'on' : ''}" data-act="placesort" data-v="${v}">${t}</button>`).join('');
-const placeTagLine = ({ p, area, tags }) => [PCATS[p.cat] || '', area[0] === 99 ? '<span class="warn">📍無座標</span>' : '📍' + esc(area[1]), ...tags].filter(Boolean).join('　');
+const placeTagLine = ({ p, area, tags }) => [PCATS[p.cat] || '', isStore(p) ? '🏬 ' + (parentOf(p) ? '在' + esc(parentOf(p).name) : '店家') : '', area[0] === 99 ? '<span class="warn">📍無座標</span>' : '📍' + esc(area[1]), ...tags].filter(Boolean).join('　');
 function placesPage() {
   const rows = placeRows();
   return `

@@ -969,11 +969,26 @@ function pocketRow(x, name, note, status) {
     ${href ? `<a class="btn ghost sm" href="${href}" target="_blank" rel="noopener">地圖</a>` : ''}</div>`;
 }
 function pocketPage() {
-  const sec = (title, rows) => `<h2>${title}<span class="sub">　${rows.length}</span></h2><div class="card">${rows.join('') || '<div class="empty">沒有項目</div>'}</div>`;
-  const pool = plan.pool.map(it => pocketRow(it, itemName(it), it.note, ''));
-  const lst = k => exItems(k).map(x => { const st = exStatus(x); return pocketRow(x, exName(x), x.note || '', st ? (st === '待排' ? '待排' : '已排 ' + st) : ''); });
+  const tab = ui.pocketTab || 'all';
+  const tabs = [['all', '全部地點'], ['pool', '待排'], ['eat', '可吃'], ['souvenir', '伴手禮'], ['maybe', '可能要去']]
+    .map(([v, t]) => `<button class="chip ${tab === v ? 'on' : ''}" data-act="pockettab" data-v="${v}">${t}</button>`).join('');
+  let body;
+  if (tab === 'all') {
+    const rows = placeRows().map(r => {
+      const pd = plannedDay(r.k), st = r.p.stop;
+      return `<div class="lrow"><div class="body"><div><b>${esc(r.p.name)}</b>${pd ? `<span class="tag">${pd === '待排' ? '待排' : '已排 ' + pd}</span>` : ''}</div>
+        <div class="meta">${placeTagLine(r)}</div>${placeMeta({ place: r.k })}
+        ${st && st.name ? `<div class="meta">🚏 ${esc(st.name)}${st.how ? '（從金澤站' + (st.how === '步行' ? '步行' : '搭' + esc(st.how)) + (st.min ? '約 ' + esc(st.min) + ' 分' : '') + '）' : ''}</div>` : ''}</div>
+        <a class="btn ghost sm" href="${placeHref(r.p)}" target="_blank" rel="noopener">地圖</a></div>`;
+    });
+    body = `<div class="toolbar" style="justify-content:flex-start">${sortChips()}</div><div class="card">${rows.join('') || '<div class="empty">沒有地點</div>'}</div>`;
+  } else if (tab === 'pool') {
+    body = `<div class="card">${plan.pool.map(it => pocketRow(it, itemName(it), it.note, '')).join('') || '<div class="empty">沒有項目</div>'}</div>`;
+  } else {
+    body = `<div class="card">${exItems(tab).map(x => { const st = exStatus(x); return pocketRow(x, exName(x), x.note || '', st ? (st === '待排' ? '待排' : '已排 ' + st) : ''); }).join('') || '<div class="empty">沒有項目</div>'}</div>`;
+  }
   return `${VIEWMODE ? `<div class="viewbar">👀 ${esc(viewBy || '朋友')}的口袋名單（唯讀）</div>` : ''}
-  ${sec('📌 待排', pool)}${sec('🍽️ 可吃', lst('eat'))}${sec('🎁 伴手禮', lst('souvenir'))}${sec('🤔 可能要去', lst('maybe'))}`;
+  <div class="tabs">${tabs}</div>${body}`;
 }
 
 // ---------- 更多 ----------
@@ -1058,32 +1073,41 @@ function areaOf(p) {
   return [best[0], best[1]];
 }
 const CAT_ORDER = ['food', 'cafe', 'sight', 'shop', 'souvenir', 'hotel', 'other'];
-function placesPage() {
-  const sort = LS.get('placeSort', 'cat');
+ui.placeSort = LS.get('placeSort', 'cat');
+function placeRows() {
+  const sort = ui.placeSort;
   const inList = k => new Set(exItems(k).map(x => x.place).filter(Boolean));
   const eat = inList('eat'), sou = inList('souvenir'), may = inList('maybe');
-  const rows = Object.entries(allPlaces()).filter(([, p]) => p.cat !== 'transport').map(([k, p]) => ({ k, p, area: areaOf(p) }));
+  const rows = Object.entries(allPlaces()).filter(([, p]) => p.cat !== 'transport').map(([k, p]) => {
+    const tags = [];
+    if (eat.has(k)) tags.push('🍽️ 可吃'); if (sou.has(k)) tags.push('🎁 伴手禮'); if (may.has(k)) tags.push('🤔 可能要去');
+    return { k, p, area: areaOf(p), tags };
+  });
   const ci = c => { const i = CAT_ORDER.indexOf(c); return i < 0 ? 99 : i; };
   const byName = (x, y) => x.p.name.localeCompare(y.p.name, 'zh-Hant');
   rows.sort(sort === 'area' ? (x, y) => (x.area[0] - y.area[0]) || (ci(x.p.cat) - ci(y.p.cat)) || byName(x, y)
     : sort === 'name' ? byName
     : (x, y) => (ci(x.p.cat) - ci(y.p.cat)) || (x.area[0] - y.area[0]) || byName(x, y));
-  const chip = (v, t) => `<button class="chip ${sort === v ? 'on' : ''}" data-act="placesort" data-v="${v}">${t}</button>`;
+  return rows;
+}
+const sortChips = () => [['cat', '依類別'], ['area', '依地區'], ['name', '依名稱']].map(([v, t]) => `<button class="chip ${ui.placeSort === v ? 'on' : ''}" data-act="placesort" data-v="${v}">${t}</button>`).join('');
+const placeTagLine = ({ p, area, tags }) => [PCATS[p.cat] || '', area[0] === 99 ? '<span class="warn">📍無座標</span>' : '📍' + esc(area[1]), ...tags].filter(Boolean).join('　');
+function placesPage() {
+  const rows = placeRows();
   return `
   <a class="back" href="#more">‹ 更多</a>
   <h2 style="margin-top:0">📍 地點管理</h2>
   ${glists.length ? `<div class="toolbar" style="justify-content:flex-start">${glistChips()}</div>` : ''}
   <button class="btn block" data-act="placeadd" style="margin-bottom:12px">＋ 新增地點</button>
-  <div class="toolbar" style="justify-content:flex-start">${chip('cat', '依類別')}${chip('area', '依地區')}${chip('name', '依名稱')}<span style="flex:1"></span>${rows.length ? delBtn('pl') : ''}</div>
-  <div class="card">${rows.map(({ k, p, area }) => {
+  <div class="toolbar" style="justify-content:flex-start">${sortChips()}<span style="flex:1"></span>${rows.length ? delBtn('pl') : ''}</div>
+  <div class="card">${rows.map(r => {
+    const { k, p } = r;
     if (delOn('pl')) return `<div class="lrow selrow" data-sel="${k}">${selMark(k)}<div class="body"><div>${esc(p.name)}</div><div class="meta">${PCATS[p.cat] || ''}</div></div></div>`;
-    const tags = [];
-    if (eat.has(k)) tags.push('🍽️ 可吃'); if (sou.has(k)) tags.push('🎁 伴手禮'); if (may.has(k)) tags.push('🤔 可能要去');
     const pd = plannedDay(k);
     return `
     <div class="lrow"><div class="body" data-act="placeedit" data-id="${k}" style="cursor:pointer">
       <div>${esc(p.name)}${pd ? `<span class="tag">${pd === '待排' ? '待排' : '已排 ' + pd}</span>` : ''}</div>
-      <div class="meta">${[PCATS[p.cat] || '', area[0] === 99 ? '<span class="warn">📍無座標</span>' : '📍' + esc(area[1]), ...tags].filter(Boolean).join('　')}</div></div>
+      <div class="meta">${placeTagLine(r)}</div></div>
       <button class="btn ghost sm" data-act="placeedit" data-id="${k}">編輯</button></div>`;
   }).join('')}</div>
   ${delOn('pl') ? delBar('pl') : '<div class="sub" style="text-align:center;margin-top:8px">點名稱可以編輯・地區依座標自動判斷</div>'}`;
@@ -1366,7 +1390,8 @@ document.addEventListener('click', e => {
     }
     case 'exunhide': { e.preventDefault(); extras.hidden = extras.hidden || {}; extras.hidden[el.dataset.k] = []; saveExtras(); render(true); break; }
     case 'cloudform': cloudForm(); break;
-    case 'placesort': LS.set('placeSort', el.dataset.v); render(true); break;
+    case 'placesort': ui.placeSort = el.dataset.v; LS.set('placeSort', el.dataset.v); render(true); break;
+    case 'pockettab': ui.pocketTab = el.dataset.v; render(true); break;
     case 'glistform': glistForm(); break;
     case 'delmode': ui.delMode = delOn(el.dataset.k) ? null : el.dataset.k; ui.sel.clear(); render(true); break;
     case 'delcancel': ui.delMode = null; ui.sel.clear(); render(true); break;

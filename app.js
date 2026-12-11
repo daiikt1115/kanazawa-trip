@@ -9,7 +9,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const QS = new URLSearchParams(location.search);
 const VIEWMODE = !!(QS.get('view') || QS.get('v'));
 const STATE_KEYS = ['plan', 'places', 'transport', 'extras', 'checks', 'glists'];  // 同一個人的裝置之間同步  // 唯讀分享連結
-let viewBy = '';
+let viewBy = '', viewFull = false;
 const LS = {
   get(k, d) { try { const v = localStorage.getItem('kz_' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
   set(k, v) {
@@ -62,7 +62,7 @@ let shop = LS.get('shop', []);
 let tombs = LS.get('tombs', { expenses: {}, shop: {} });
 let cloud = LS.get('cloud', { url: '', code: '', last: 0 });
 let extras = LS.get('extras', null) || Object.fromEntries(Object.entries(TRIP.extras).map(([k, ids]) => [k, ids.map(p => ({ id: uid(), place: p }))]));
-const saveExtras = () => LS.set('extras', extras);
+const saveExtras = () => { LS.set('extras', extras); if (typeof scheduleShare === 'function') scheduleShare(); };
 let glists = LS.get('glists', null) || [{ id: 'kt', name: '金澤 · KT', url: 'https://maps.app.goo.gl/q65vwSfyqxL8R6pb6' }];
 const glistChips = () => glists.map(g => `<a class="chip" href="${esc(g.url)}" target="_blank" rel="noopener">📌 ${esc(g.name)}</a>`).join('');
 
@@ -87,8 +87,8 @@ let transport = LS.get('transport', null) || TRIP.transport.map(x => ({ id: uid(
   LS.set('trSeen', [...seen]);
   if (added) LS.set('transport', transport);
 })();
-const allPlaces = () => VIEWMODE ? { ...TRIP.places, ...myPlaces } : myPlaces;
-const P = id => (id && (myPlaces[id] || (VIEWMODE ? TRIP.places[id] : null))) || null;
+const allPlaces = () => (VIEWMODE && !viewFull) ? { ...TRIP.places, ...myPlaces } : myPlaces;
+const P = id => (id && (myPlaces[id] || ((VIEWMODE && !viewFull) ? TRIP.places[id] : null))) || null;
 const placeHref = p => p.link || mapUrl(p.q || p.name);
 const savePlaces = () => { LS.set('places', myPlaces); scheduleShare(); };
 const itemHref = it => { const p = P(it.place); if (p) return placeHref(p); const q = itemQuery(it); return q ? mapUrl(q) : ''; };
@@ -178,10 +178,10 @@ function wxBadge(date) {
 }
 
 // ---------- 路由 ----------
-const routes = { home, plan: planPage, check: checkPage, map: mapPage, shop: shopPage, stay: stayPage, food: foodPage, money: moneyPage, more: morePage, list: listPage, places: placesPage };
+const routes = { home, plan: planPage, check: checkPage, map: mapPage, shop: shopPage, stay: stayPage, food: foodPage, money: moneyPage, more: morePage, list: listPage, places: placesPage, pocket: pocketPage };
 function render(keepScroll) {
   const [r, arg] = (location.hash.slice(1) || 'home').split('/');
-  const fn = (VIEWMODE && !['home', 'plan', 'stay', 'shop'].includes(r)) ? home : (routes[r] || home);
+  const fn = (VIEWMODE && !['home', 'plan', 'stay', 'shop', 'pocket'].includes(r)) ? home : (routes[r] || home);
   $('#app').innerHTML = fn(arg);
   document.querySelectorAll('.tabbar a').forEach(a => {
     const tab = a.dataset.tab;
@@ -211,7 +211,7 @@ function home() {
   </section>
   ${VIEWMODE ? `<div class="viewbar">👀 ${esc(viewBy || '朋友')}分享的金澤行程（唯讀）</div>` : ''}
   ${wxNowCard()}
-  ${VIEWMODE ? `<div class="grid4" style="grid-template-columns:1fr 1fr"><a href="#plan"><span>🗓️</span>行程</a><a href="#stay"><span>🏨</span>住宿・交通</a></div>` : `<div class="grid6">
+  ${VIEWMODE ? `<div class="grid4" style="grid-template-columns:1fr 1fr 1fr"><a href="#plan"><span>🗓️</span>行程</a><a href="#pocket"><span>♡</span>口袋名單</a><a href="#stay"><span>🏨</span>住宿・交通</a></div>` : `<div class="grid6">
     <a href="#plan"><span>🗓️</span>行程</a>
     <a href="#check"><span>✅</span>出發前確認</a>
     <a href="#map"><span>📍</span>地圖</a>
@@ -455,7 +455,7 @@ function removePlaces(ids) {
   plan.days.forEach(d => d.items.forEach(keep)); plan.pool.forEach(keep);
   let shopChanged = false;
   shop.forEach(s => { if (ids.has(s.place)) { s.store = (P(s.place) || {}).name; s.place = ''; s.updated = Date.now(); shopChanged = true; } });
-  Object.keys(extras).forEach(k => { if (Array.isArray(extras[k])) extras[k].forEach(keep); });
+  Object.keys(extras).forEach(k => { if (Array.isArray(extras[k])) extras[k] = extras[k].filter(x => !ids.has(x.place)); });
   ids.forEach(id => delete myPlaces[id]);
   savePlan(); savePlaces(); saveExtras(); if (shopChanged) saveShop();
 }
@@ -961,6 +961,21 @@ function restoreAll(obj) {
   };
 }
 
+// ---------- 口袋名單（唯讀頁）----------
+function pocketRow(x, name, note, status) {
+  const href = x.place && P(x.place) ? placeHref(P(x.place)) : (name ? mapUrl(name + ' 金沢') : '');
+  return `<div class="lrow"><div class="body"><div><b>${esc(name)}</b>${status ? `<span class="tag">${status}</span>` : ''}</div>
+    ${note ? `<div class="meta">${esc(note)}</div>` : ''}${x.place ? placeMeta({ place: x.place }) : ''}</div>
+    ${href ? `<a class="btn ghost sm" href="${href}" target="_blank" rel="noopener">地圖</a>` : ''}</div>`;
+}
+function pocketPage() {
+  const sec = (title, rows) => `<h2>${title}<span class="sub">　${rows.length}</span></h2><div class="card">${rows.join('') || '<div class="empty">沒有項目</div>'}</div>`;
+  const pool = plan.pool.map(it => pocketRow(it, itemName(it), it.note, ''));
+  const lst = k => exItems(k).map(x => { const st = exStatus(x); return pocketRow(x, exName(x), x.note || '', st ? (st === '待排' ? '待排' : '已排 ' + st) : ''); });
+  return `${VIEWMODE ? `<div class="viewbar">👀 ${esc(viewBy || '朋友')}的口袋名單（唯讀）</div>` : ''}
+  ${sec('📌 待排', pool)}${sec('🍽️ 可吃', lst('eat'))}${sec('🎁 伴手禮', lst('souvenir'))}${sec('🤔 可能要去', lst('maybe'))}`;
+}
+
 // ---------- 更多 ----------
 const LISTS = { souvenir: '🎁 伴手禮', eat: '🍽️ 可吃', maybe: '🤔 可能要去' };
 const exName = x => x.name || (P(x.place) || {}).name || '（未命名）';
@@ -1161,7 +1176,7 @@ function exportPlan(withSync) {
 function shareMenu() {
   openModal('分享', `
     <button class="btn block" id="sh-view">👀 分享唯讀連結</button>
-    <div class="sub" style="margin:4px 2px 12px">給家人朋友看。對方點開就能看行程，不能修改，也看不到花費和購物。${shareInfo.id ? '<br>你改行程後，同一個連結會自動更新成最新內容。' : ''}</div>
+    <div class="sub" style="margin:4px 2px 12px">給家人朋友看。對方點開就能看行程、口袋名單和購物清單，不能修改，也看不到花費。${shareInfo.id ? '<br>你改行程後，同一個連結會自動更新成最新內容。' : ''}</div>
     ${shareInfo.id ? `<div class="pinfo" style="margin:-4px 0 12px"><div class="meta" style="word-break:break-all">${esc(shortUrl(shareInfo.id))}</div><button class="btn ghost sm" id="sh-regen" type="button">重新產生</button></div>` : ''}
     <button class="btn ghost block" id="sh-plain">📄 行程檔（只有行程）</button>
     <div class="sub" style="margin:4px 2px 12px">對方匯入後有自己的一份，可以改，但不會影響你。</div>
@@ -1193,11 +1208,10 @@ async function unpackView(s) {
 }
 let shareInfo = LS.get('share', { id: '' });
 function viewData() {
-  const used = new Set();
-  plan.days.flatMap(d => d.items).forEach(it => it.place && used.add(it.place));
-  const places = {}; used.forEach(id => { if (myPlaces[id]) places[id] = myPlaces[id]; });
   const strip = it => { const o = { ...it }; delete o.id; return o; };
-  return { by: me ? whoName(me) : '', names, shop: shop.map(s => ({ ...s })), rate, plan: { days: plan.days.map(d => ({ date: d.date, title: d.title, items: d.items.map(strip) })), pool: [] }, places, transport: transport.map(strip) };
+  return { by: me ? whoName(me) : '', names, rate, full: true, shop: shop.map(s => ({ ...s })),
+    plan: { days: plan.days.map(d => ({ date: d.date, title: d.title, items: d.items.map(strip) })), pool: plan.pool.map(strip) },
+    places: myPlaces, extras, transport: transport.map(strip) };
 }
 const shortUrl = id => location.origin + location.pathname + '?v=' + id;
 async function publishShare(newId) {
@@ -1226,7 +1240,7 @@ async function shareViewLink(regen) {
 }
 async function startView() {
   $('#app').innerHTML = '<div class="empty" style="padding-top:80px">讀取行程中…</div>';
-  document.querySelector('.tabbar').innerHTML = '<a href="#home" data-tab="home"><span>⌂</span>首頁</a><a href="#plan" data-tab="plan"><span>☰</span>行程</a><a href="#shop" data-tab="shop"><span>☑</span>購物</a><a href="#stay" data-tab="stay"><span>🏨</span>住宿交通</a>';
+  document.querySelector('.tabbar').innerHTML = '<a href="#home" data-tab="home"><span>⌂</span>首頁</a><a href="#plan" data-tab="plan"><span>☰</span>行程</a><a href="#pocket" data-tab="pocket"><span>♡</span>口袋名單</a><a href="#shop" data-tab="shop"><span>☑</span>購物</a><a href="#stay" data-tab="stay"><span>🏨</span>住宿交通</a>';
   try {
     let d;
     if (QS.get('v')) {
@@ -1235,7 +1249,8 @@ async function startView() {
       if (!j.ok) throw new Error(j.error);
       d = j.data;
     } else d = await unpackView(QS.get('view'));
-    plan = { days: d.plan.days.map(x => ({ ...x, items: x.items.map(it => ({ id: uid(), ...it })) })), pool: [] };
+    plan = { days: d.plan.days.map(x => ({ ...x, items: x.items.map(it => ({ id: uid(), ...it })) })), pool: (d.plan.pool || []).map(it => ({ id: uid(), ...it })) };
+    viewFull = !!d.full; extras = d.extras || { souvenir: [], eat: [], maybe: [], hidden: {} };
     shop = d.shop || []; if (d.rate) rate = d.rate; myPlaces = d.places || {}; transport = (d.transport || []).map(t => ({ id: uid(), ...t })); names = d.names || names; viewBy = d.by || '';
     me = null; ui.mine = false; ui.edit = false;
     document.title = `${viewBy}的金澤行程`;

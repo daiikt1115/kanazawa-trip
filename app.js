@@ -105,6 +105,7 @@ const otherOf = w => (w === 'a' ? 'b' : 'a');
 // ---------- 天氣（Open-Meteo，有網路時更新，離線顯示上次資料）----------
 const WX_URL = 'https://api.open-meteo.com/v1/forecast?latitude=36.5613&longitude=136.6562'
   + '&current=temperature_2m,apparent_temperature,weather_code'
+  + '&hourly=weather_code'
   + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,snowfall_sum'
   + '&timezone=Asia%2FTokyo&forecast_days=16';
 const TENKI_URL = 'https://tenki.jp/forecast/4/20/5610/17201/10days.html';
@@ -125,13 +126,46 @@ function wxCode(c) {
   if (c >= 95) return ['⛈️', '雷雨'];
   return ['🌡️', '—'];
 }
+// 天氣分類：[代表代碼, 是否有降水, 嚴重度]
+function wxCat(c) {
+  if (c <= 1) return ['sun', 1, 0, 0];
+  if (c === 2) return ['part', 2, 0, 1];
+  if (c === 3) return ['cloud', 3, 0, 2];
+  if (c === 45 || c === 48) return ['fog', 45, 0, 3];
+  if (c >= 51 && c <= 57) return ['drizzle', 51, 1, 4];
+  if (c >= 80 && c <= 82) return ['shower', 80, 1, 5];
+  if (c >= 61 && c <= 65) return ['rain', 61, 1, 6];
+  if (c === 85 || c === 86) return ['snowsh', 85, 1, 7];
+  if (c === 77 || (c >= 71 && c <= 75)) return ['snow', 71, 1, 8];
+  if (c === 66 || c === 67) return ['frz', 66, 1, 9];
+  if (c >= 95) return ['thunder', 95, 1, 10];
+  return ['?', c, 0, -1];
+}
+// 白天 8:00–20:00 出現最多次的天氣＝主要天氣；其他時段有下雨／雪就補一句「可能有…」
+function wxMain(date, dailyCode) {
+  const h = wx && wx.hourly;
+  if (!h || !h.time) return { code: dailyCode, extra: '' };
+  const cnt = {}, seen = {};
+  h.time.forEach((t, i) => {
+    if (!t.startsWith(date)) return;
+    const hr = +t.slice(11, 13); if (hr < 8 || hr >= 20) return;
+    const k = wxCat(h.weather_code[i]); cnt[k[0]] = (cnt[k[0]] || 0) + 1; seen[k[0]] = k;
+  });
+  const keys = Object.keys(cnt);
+  if (!keys.length) return { code: dailyCode, extra: '' };
+  keys.sort((a, b) => (cnt[b] - cnt[a]) || (seen[b][3] - seen[a][3]));
+  const main = seen[keys[0]];
+  const wet = keys.slice(1).map(k => seen[k]).filter(k => k[2]).sort((a, b) => b[3] - a[3]);
+  return { code: main[1], extra: wet.length ? wxCode(wet[0][1])[1] : '' };
+}
 function wxDay(date) {
   if (!wx || !wx.daily) return null;
   const i = wx.daily.time.indexOf(date);
   if (i < 0) return null;
-  const d = wx.daily;
-  return { code: d.weather_code[i], max: d.temperature_2m_max[i], min: d.temperature_2m_min[i], pop: d.precipitation_probability_max[i], snow: d.snowfall_sum[i] };
+  const d = wx.daily, m = wxMain(date, d.weather_code[i]);
+  return { code: m.code, extra: m.extra, max: d.temperature_2m_max[i], min: d.temperature_2m_min[i], pop: d.precipitation_probability_max[i], snow: d.snowfall_sum[i] };
 }
+const wxText = w => wxCode(w.code)[1] + (w.extra ? '・可能有' + w.extra : '');
 function wxUpdated() {
   if (!wx) return '';
   const d = new Date(wx.t);
@@ -139,12 +173,12 @@ function wxUpdated() {
 }
 const deg = n => Math.round(n) + '°';
 async function loadWx(force) {
-  if (!force && wx && Date.now() - wx.t < 30 * 60e3) return;
+  if (!force && wx && wx.hourly && Date.now() - wx.t < 30 * 60e3) return;
   try {
     const r = await fetch(WX_URL);
     if (!r.ok) throw new Error(r.status);
     const d = await r.json();
-    wx = { t: Date.now(), current: d.current, daily: d.daily };
+    wx = { t: Date.now(), current: d.current, daily: d.daily, hourly: d.hourly ? { time: d.hourly.time, weather_code: d.hourly.weather_code } : null };
     LS.set('wx', wx);
     const page = (location.hash.slice(1) || 'home').split('/')[0];
     if (page === 'home' || page === 'plan') render(true);
@@ -166,7 +200,7 @@ function wxNowCard() {
 function wxDayLine(date) {
   const w = wxDay(date);
   if (!w) return `<div class="card wxline sub">${wx ? '預報還沒涵蓋這天（最多 16 天）' : '天氣：尚無資料'}</div>`;
-  const [ic, tx] = wxCode(w.code);
+  const ic = wxCode(w.code)[0], tx = wxText(w);
   const warn = (w.pop >= 60 || w.snow > 0) ? `<div class="wxwarn">⚠ ${w.snow > 0 ? '可能下雪，穿防滑鞋' : '降雨機率高'}・記得帶傘</div>` : '';
   return `
   <div class="card wxline">
@@ -178,7 +212,7 @@ function wxDayLine(date) {
 function wxBadge(date) {
   const w = wxDay(date);
   if (!w) return '';
-  return `<div class="wxbadge">${wxCode(w.code)[0]}<small>${deg(w.min)} / ${deg(w.max)}</small></div>`;
+  return `<div class="wxbadge">${wxCode(w.code)[0]}${w.extra ? '<sup>☂</sup>' : ''}<small>${deg(w.min)} / ${deg(w.max)}</small></div>`;
 }
 
 // ---------- 路由 ----------
@@ -316,10 +350,42 @@ function moveHTML(m) {
   if (m.note) bits.push(m.note);
   return `<div class="move">┊ ${esc(bits.join('・'))}</div>`;
 }
-function itemForm(it, onSave, title) {
+// ---------- 行程位置（依時間自動排／指定在誰後面）----------
+const timeMin = t => { const m = String(t || '').match(/(\d{1,2})[:：](\d{2})/); return m ? (+m[1]) * 60 + (+m[2]) : null; };
+function autoIndex(list, it) {
+  const t = timeMin(it.time); if (t == null) return list.length;
+  const i = list.findIndex(x => x !== it && timeMin(x.time) != null && timeMin(x.time) > t);
+  return i < 0 ? list.length : i;
+}
+function placeItem(list, it, pos) {
+  if (pos === 'first') list.unshift(it);
+  else if (pos === 'auto') list.splice(autoIndex(list, it), 0, it);
+  else if (pos && pos.startsWith('after:')) { const i = list.findIndex(x => x.id === pos.slice(6)); list.splice(i < 0 ? list.length : i + 1, 0, it); }
+  else list.push(it);
+}
+// 預設：有時間 → 依時間；沒時間 → 新增放最後、編輯維持原位
+const defPos = (it, isNew) => it.time && timeMin(it.time) != null ? 'auto' : (isNew ? 'end' : 'keep');
+function posOpts(list, self, cur, isNew) {
+  const lab = (x, i) => `在「${i + 1}. ${x.time ? x.time + ' ' : ''}${itemName(x)}」後面`;
+  return `${isNew ? '' : `<option value="keep">維持目前位置</option>`}<option value="auto">依時間自動排</option><option value="first">最前面</option>`
+    + list.map((x, i) => x === self || x.id === (self || {}).id ? '' : `<option value="after:${x.id}">${esc(lab(x, i))}</option>`).join('')
+    + `<option value="end">最後面</option>`;
+}
+// 移到別天時問要放在哪
+function posPicker(it, list, title, done) {
+  openModal(title, `
+    <div class="sub" style="margin-bottom:4px">「${esc(itemName(it))}」${it.time ? '（' + esc(it.time) + '）' : ''}</div>
+    <label>放在</label><select id="pp-pos">${posOpts(list, it, '', true)}</select>
+    ${it.time && timeMin(it.time) != null ? '' : '<div class="sub" style="margin-top:4px">這個行程沒有填時間，「依時間自動排」會放到最後面</div>'}
+    <div class="btns"><button class="btn ghost" data-close>取消</button><button class="btn" id="pp-ok">確定</button></div>`);
+  $('#pp-pos').value = defPos(it, true);
+  $('#pp-ok').onclick = () => { const pos = $('#pp-pos').value; closeModal(); done(pos); };
+}
+function itemForm(it, onSave, title, ctx) {
   const placeOpts = Object.entries(allPlaces()).filter(([, p]) => p.cat !== 'transport' || it.place)
     .map(([k, p]) => `<option value="${k}" ${it.place === k ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
   const m = it.move || {};
+  let posTouched = !!it._pos;
   openModal(title, `
     <label>名稱（選了地點可留空）</label><input id="f-name" value="${esc(it.name || '')}" placeholder="例：午餐、逛街">
     <label>地點</label><select id="f-place"><option value="">（無）</option>${placeOpts}<option value="__new">＋ 新增地點…</option></select>
@@ -331,6 +397,7 @@ function itemForm(it, onSave, title) {
         <option value="a" ${it.who === 'a' ? 'selected' : ''}>${esc(names[0])}</option>
         <option value="b" ${it.who === 'b' ? 'selected' : ''}>${esc(names[1])}</option></select></div>
     </div>
+    ${ctx ? `<label>位置</label><select id="f-pos">${posOpts(ctx.list, ctx.idx >= 0 ? ctx.list[ctx.idx] : null, '', ctx.idx < 0)}</select>` : ''}
     <label>備註</label><textarea id="f-note">${esc(it.note || '')}</textarea>
     <label>怎麼到這裡（從上一站）</label>
     <div class="row2">
@@ -344,7 +411,7 @@ function itemForm(it, onSave, title) {
     <div class="btns"><button class="btn ghost" data-close>取消</button><button class="btn" id="f-save">儲存</button></div>`);
   const read = () => {
     const v = id => $('#' + id).value.trim();
-    const out = { ...it, name: v('f-name'), place: v('f-place'), time: v('f-time'), who: v('f-who'), note: v('f-note'),
+    const out = { ...it, name: v('f-name'), place: v('f-place'), time: v('f-time'), _pos: $('#f-pos') && posTouched ? $('#f-pos').value : undefined, who: v('f-who'), note: v('f-note'),
       move: { mode: v('f-mode'), min: (v('f-min').match(/\d+/) || [''])[0], cost: v('f-cost'), note: v('f-mnote') } };
     if (!(out.move.mode || out.move.min || out.move.cost || out.move.note)) delete out.move;
     ['name', 'place', 'time', 'note'].forEach(k => { if (!out[k]) delete out[k]; });
@@ -373,20 +440,33 @@ function itemForm(it, onSave, title) {
     };
     $('#f-pedit').onclick = () => {
       const draft = read();
-      placeForm(id, () => itemForm(draft, onSave, title), () => itemForm(draft, onSave, title));
+      placeForm(id, () => itemForm(draft, onSave, title, ctx), () => itemForm(draft, onSave, title, ctx));
     };
   };
   showInfo();
   $('#f-place').onchange = ev => {
     if (ev.target.value !== '__new') { showInfo(); return; }
     const draft = read(); delete draft.place;
-    placeForm(null, id => itemForm({ ...draft, place: id }, onSave, title), () => itemForm(draft, onSave, title));
+    placeForm(null, id => itemForm({ ...draft, place: id }, onSave, title, ctx), () => itemForm(draft, onSave, title, ctx));
   };
+  const ps = $('#f-pos');
+  if (ps) {
+    const isNew = ctx.idx < 0, t0 = isNew ? null : timeMin(ctx.list[ctx.idx].time);
+    // 沒手動選過位置時，跟著時間自動切換預設值
+    const autoPos = () => {
+      const t = timeMin($('#f-time').value);
+      return isNew ? (t != null ? 'auto' : 'end') : (t != null && t !== t0 ? 'auto' : 'keep');
+    };
+    ps.value = it._pos || autoPos();
+    ps.onchange = () => { posTouched = true; };
+    $('#f-time').addEventListener('input', () => { if (!posTouched) ps.value = autoPos(); });
+  }
   $('#f-save').onclick = () => {
     const out = read();
+    delete out._pos;
     if (out.place === '__new') delete out.place;
     if (!out.name && !out.place) { toast('請填名稱或選地點'); return; }
-    onSave(out); closeModal();
+    onSave(out, ps ? ps.value : 'end'); closeModal();
   };
 }
 
@@ -1409,11 +1489,17 @@ document.addEventListener('click', e => {
       if (confirm(`刪除「${itemName(listOf(w)[i])}」？`)) { listOf(w).splice(i, 1); savePlan(); render(); }
       break;
     case 'edit':
-      itemForm(listOf(w)[i], out => { listOf(w)[i] = out; savePlan(); render(); }, '編輯行程');
+      itemForm(listOf(w)[i], (out, pos) => {
+        const list = listOf(w);
+        if (w === 'pool' || pos === 'keep') list[i] = out;
+        else { list.splice(i, 1); placeItem(list, out, pos); }
+        savePlan(); render();
+      }, '編輯行程', w === 'pool' ? null : { list: listOf(w), idx: i });
       break;
     case 'add': {
       const where = ui.day;
-      itemForm({ id: uid(), who: 'both' }, out => { listOf(where).push(out); savePlan(); render(); }, ui.day === 'pool' ? '新增待排' : `新增到 DAY ${ui.day + 1}`);
+      itemForm({ id: uid(), who: 'both' }, (out, pos) => { placeItem(listOf(where), out, where === 'pool' ? 'end' : pos); savePlan(); render(); },
+        ui.day === 'pool' ? '新增待排' : `新增到 DAY ${ui.day + 1}`, where === 'pool' ? null : { list: listOf(where), idx: -1 });
       break;
     }
     case 'title': {
@@ -1514,10 +1600,16 @@ document.addEventListener('change', e => {
     LS.set('names', names); toast('名字已儲存'); render(true); return;
   }
   if (el.dataset.act === 'move' && el.value !== '') {
-    const from = listOf(el.dataset.w), i = +el.dataset.i;
-    const [it] = from.splice(i, 1);
-    (el.value === 'pool' ? plan.pool : plan.days[+el.value].items).push(it);
-    savePlan(); toast(el.value === 'pool' ? '已移到待排' : `已移到 DAY ${+el.value + 1}`); render();
+    const from = listOf(el.dataset.w), i = +el.dataset.i, to = el.value;
+    const it = from[i];
+    if (to === 'pool') { from.splice(i, 1); plan.pool.push(it); savePlan(); toast('已移到待排'); render(); return; }
+    const target = plan.days[+to].items;
+    el.value = '';
+    posPicker(it, target, `${el.dataset.w === 'pool' ? '排入' : '移到'} DAY ${+to + 1}`, pos => {
+      from.splice(from.indexOf(it), 1);
+      placeItem(target, it, pos);
+      savePlan(); toast(`已${el.dataset.w === 'pool' ? '排入' : '移到'} DAY ${+to + 1}`); render();
+    });
   }
   if (el.id === 'imp-file' && el.files[0]) { importPlan(el.files[0]); el.value = ''; }
 });

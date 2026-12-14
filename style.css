@@ -171,3 +171,4 @@ a.chip { display: inline-block; }
 .shopsub:first-child { padding-top: 2px; }
 .shopsub .sub { font-weight: 400; }
 .seg button:disabled { opacity: .45; }
+.wxbadge sup { font-size: 11px; vertical-align: top; margin-left: 1px; }

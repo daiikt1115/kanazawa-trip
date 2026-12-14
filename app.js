@@ -105,7 +105,7 @@ const otherOf = w => (w === 'a' ? 'b' : 'a');
 // ---------- 天氣（Open-Meteo，有網路時更新，離線顯示上次資料）----------
 const WX_URL = 'https://api.open-meteo.com/v1/forecast?latitude=36.5613&longitude=136.6562'
   + '&current=temperature_2m,apparent_temperature,weather_code'
-  + '&hourly=weather_code'
+  + '&hourly=weather_code,precipitation_probability,precipitation'
   + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,snowfall_sum'
   + '&timezone=Asia%2FTokyo&forecast_days=16';
 const TENKI_URL = 'https://tenki.jp/forecast/4/20/5610/17201/10days.html';
@@ -146,25 +146,32 @@ function wxMain(date, dailyCode) {
   const h = wx && wx.hourly;
   if (!h || !h.time) return { code: dailyCode, extra: '' };
   const cnt = {}, seen = {};
+  let pop = null, mm = null;
   h.time.forEach((t, i) => {
     if (!t.startsWith(date)) return;
     const hr = +t.slice(11, 13); if (hr < 8 || hr >= 20) return;
     const k = wxCat(h.weather_code[i]); cnt[k[0]] = (cnt[k[0]] || 0) + 1; seen[k[0]] = k;
+    if (h.pop && h.pop[i] != null) pop = Math.max(pop ?? 0, h.pop[i]);
+    if (h.mm && h.mm[i] != null) mm = (mm ?? 0) + h.mm[i];
   });
   const keys = Object.keys(cnt);
   if (!keys.length) return { code: dailyCode, extra: '' };
   keys.sort((a, b) => (cnt[b] - cnt[a]) || (seen[b][3] - seen[a][3]));
   const main = seen[keys[0]];
   const wet = keys.slice(1).map(k => seen[k]).filter(k => k[2]).sort((a, b) => b[3] - a[3]);
-  return { code: main[1], extra: wet.length ? wxCode(wet[0][1])[1] : '' };
+  return { code: main[1], extra: wet.length ? wxCode(wet[0][1])[1] : '', pop, mm };
 }
 function wxDay(date) {
   if (!wx || !wx.daily) return null;
   const i = wx.daily.time.indexOf(date);
   if (i < 0) return null;
   const d = wx.daily, m = wxMain(date, d.weather_code[i]);
-  return { code: m.code, extra: m.extra, max: d.temperature_2m_max[i], min: d.temperature_2m_min[i], pop: d.precipitation_probability_max[i], snow: d.snowfall_sum[i] };
+  // 降水機率、雨量只看白天 8:00–20:00（沒有逐時資料時才用整天的最高值）
+  return { code: m.code, extra: m.extra, max: d.temperature_2m_max[i], min: d.temperature_2m_min[i],
+    pop: m.pop ?? d.precipitation_probability_max[i], mm: m.mm, snow: d.snowfall_sum[i] };
 }
+// 跟天氣列的帶傘提醒一致：可能下雨／雪，或白天降水 40% 以上，或預估有一點雨
+const wxUmbrella = w => !!(w.extra || w.snow > 0 || w.pop >= 40 || (w.mm || 0) > 0 || wxCat(w.code)[2]);
 const wxText = w => wxCode(w.code)[1] + (w.extra ? '・可能有' + w.extra : '');
 function wxUpdated() {
   if (!wx) return '';
@@ -173,12 +180,12 @@ function wxUpdated() {
 }
 const deg = n => Math.round(n) + '°';
 async function loadWx(force) {
-  if (!force && wx && wx.hourly && Date.now() - wx.t < 30 * 60e3) return;
+  if (!force && wx && wx.hourly && wx.hourly.pop && Date.now() - wx.t < 30 * 60e3) return;
   try {
     const r = await fetch(WX_URL);
     if (!r.ok) throw new Error(r.status);
     const d = await r.json();
-    wx = { t: Date.now(), current: d.current, daily: d.daily, hourly: d.hourly ? { time: d.hourly.time, weather_code: d.hourly.weather_code } : null };
+    wx = { t: Date.now(), current: d.current, daily: d.daily, hourly: d.hourly ? { time: d.hourly.time, weather_code: d.hourly.weather_code, pop: d.hourly.precipitation_probability, mm: d.hourly.precipitation } : null };
     LS.set('wx', wx);
     const page = (location.hash.slice(1) || 'home').split('/')[0];
     if (page === 'home' || page === 'plan') render(true);
@@ -201,10 +208,15 @@ function wxDayLine(date) {
   const w = wxDay(date);
   if (!w) return `<div class="card wxline sub">${wx ? '預報還沒涵蓋這天（最多 16 天）' : '天氣：尚無資料'}</div>`;
   const ic = wxCode(w.code)[0], tx = wxText(w);
-  const warn = (w.pop >= 60 || w.snow > 0) ? `<div class="wxwarn">⚠ ${w.snow > 0 ? '可能下雪，穿防滑鞋' : '降雨機率高'}・記得帶傘</div>` : '';
+  // 雨量很少時只給輕提醒，避免看起來像整天下雨
+  const heavy = w.mm == null || w.mm >= 1;
+  const warn = w.snow > 0 ? '<div class="wxwarn">⚠ 可能下雪，穿防滑鞋・記得帶傘</div>'
+    : (w.pop >= 60 && heavy) ? '<div class="wxwarn">⚠ 降雨機率高・記得帶傘</div>'
+    : (w.pop >= 40 || (w.mm || 0) > 0) ? '<div class="wxwarn soft">☂ 可能飄點小雨，帶把折傘</div>' : '';
+  const mmTx = w.mm == null ? '' : `・約 ${w.mm < 0.1 ? 0 : w.mm < 10 ? w.mm.toFixed(1) : Math.round(w.mm)} mm`;
   return `
   <div class="card wxline">
-    <div><span class="wxic-s">${ic}</span> <b>${tx}</b>　${deg(w.min)} / ${deg(w.max)}　降水 ${w.pop ?? '—'}%${w.snow > 0 ? `　降雪 ${w.snow} cm` : ''}</div>
+    <div><span class="wxic-s">${ic}</span> <b>${tx}</b>　${deg(w.min)} / ${deg(w.max)}　白天降水 ${w.pop ?? '—'}%${mmTx}${w.snow > 0 ? `　降雪 ${w.snow} cm` : ''}</div>
     ${warn}
     <div class="meta">${wxUpdated()}　<a href="${TENKI_URL}" target="_blank" rel="noopener">tenki.jp 逐時預報 ›</a></div>
   </div>`;
@@ -212,7 +224,7 @@ function wxDayLine(date) {
 function wxBadge(date) {
   const w = wxDay(date);
   if (!w) return '';
-  return `<div class="wxbadge">${wxCode(w.code)[0]}${w.extra ? '<sup>☂</sup>' : ''}<small>${deg(w.min)} / ${deg(w.max)}</small></div>`;
+  return `<div class="wxbadge">${wxCode(w.code)[0]}${wxUmbrella(w) ? '<sup>☂</sup>' : ''}<small>${deg(w.min)} / ${deg(w.max)}</small></div>`;
 }
 
 // ---------- 路由 ----------

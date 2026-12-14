@@ -173,3 +173,9 @@ a.chip { display: inline-block; }
 .seg button:disabled { opacity: .45; }
 .wxbadge sup { font-size: 11px; vertical-align: top; margin-left: 1px; }
 .wxwarn.soft { background: var(--pri-soft); color: var(--pri); font-weight: 500; }
+
+/* 地點管理：分組標題、店家縮排 */
+h2.plh { font-size: 15px; margin: 18px 4px 8px; }
+h2.plh .sub { font-weight: 400; }
+.lrow.child { padding-left: 18px; border-left: 2px solid var(--pri-soft); margin-left: 4px; }
+.lrow.child .body > div:first-child { font-size: 14.5px; }

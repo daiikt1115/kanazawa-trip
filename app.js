@@ -1201,7 +1201,7 @@ function listPage(key) {
     const st = exStatus(x);
     if (delOn('ex:' + key)) return `<div class="lrow selrow" data-sel="${x.id}">${selMark(x.id)}<div class="body"><div><b>${esc(exName(x))}</b></div>${exNote(x) ? `<div class="meta">${esc(exNote(x))}</div>` : ''}</div></div>`;
     return `<div class="lrow"><div class="body" data-act="exedit" data-k="${key}" data-id="${x.id}" style="cursor:pointer"><div><b>${esc(exName(x))}</b>${st ? `<span class="tag">${st === '待排' ? '已在待排' : '已排 ' + st}</span>` : ''}</div>${exNote(x) ? `<div class="meta">${esc(exNote(x))}</div>` : ''}</div>
-      ${st ? '' : `<button class="btn ghost sm" data-act="topool" data-k="${key}" data-id="${x.id}">加入待排</button>`}</div>`;
+      ${mapBtn(P(x.place))}${st ? '' : `<button class="btn ghost sm" data-act="topool" data-k="${key}" data-id="${x.id}">加入待排</button>`}</div>`;
   }).join('') || '<div class="empty">還沒有項目</div>'}</div>
   ${delOn('ex:' + key) ? delBar('ex:' + key) : `<button class="btn block" data-act="exadd" data-k="${key}">＋ 新增</button>
   <div class="sub" style="text-align:center;margin-top:8px">${AUTO_CATS[key] ? `類別是「${AUTO_CATS[key].map(c => PCATS[c]).join('」「')}」的地點會自動出現・` : ''}點名稱可以編輯</div>
@@ -1264,26 +1264,53 @@ function placeRows() {
   return rows;
 }
 const sortChips = () => [['cat', '依類別'], ['area', '依地區'], ['name', '依名稱']].map(([v, t]) => `<button class="chip ${ui.placeSort === v ? 'on' : ''}" data-act="placesort" data-v="${v}">${t}</button>`).join('');
-const placeTagLine = ({ p, area, tags }) => [PCATS[p.cat] || '', isStore(p) ? '🏬 ' + (parentOf(p) ? '在' + esc(parentOf(p).name) : '店家') : '', area[0] === 99 ? '<span class="warn">📍無座標</span>' : '📍' + esc(area[1]), ...tags].filter(Boolean).join('　');
+// opt.noCat／opt.noArea：已經在分組標題寫了就不重複；opt.child：縮排在地點底下的店家
+const placeTagLine = ({ p, area, tags }, opt = {}) => [opt.noCat ? '' : PCATS[p.cat] || '',
+  isStore(p) ? (opt.child ? '🏬' : '🏬 ' + (parentOf(p) ? '在' + esc(parentOf(p).name) : '店家')) : '',
+  opt.noArea || opt.child ? '' : area[0] === 99 ? '<span class="warn">📍無座標</span>' : '📍' + esc(area[1]), ...tags].filter(Boolean).join('　');
+const PICON = { food: '🍽️', cafe: '☕', sight: '⛩️', shop: '🛍️', souvenir: '🎁', hotel: '🏨', other: '📌' };
+const hasMap = p => !!(p && (p.link || placeLL(p)));
+const mapBtn = p => hasMap(p) ? `<a class="btn ghost sm" href="${placeHref(p)}" target="_blank" rel="noopener">地圖</a>` : '';
 function placesPage() {
-  const rows = placeRows();
+  const rows = placeRows(), sort = ui.placeSort, del = delOn('pl');
+  const row = (r, opt) => {
+    const { k, p } = r;
+    if (del) return `<div class="lrow selrow ${opt.child ? 'child' : ''}" data-sel="${k}">${selMark(k)}<div class="body"><div>${opt.child ? '🏬 ' : ''}${esc(p.name)}</div><div class="meta">${PCATS[p.cat] || ''}</div></div></div>`;
+    const pd = plannedDay(k);
+    const meta = placeTagLine(r, opt);
+    return `
+    <div class="lrow ${opt.child ? 'child' : ''}"><div class="body" data-act="placeedit" data-id="${k}" style="cursor:pointer">
+      <div>${esc(p.name)}${pd ? `<span class="tag">${pd === '待排' ? '待排' : '已排 ' + pd}</span>` : ''}</div>
+      ${meta ? `<div class="meta">${meta}</div>` : ''}</div>
+      ${mapBtn(p)}<button class="btn ghost sm" data-act="placeedit" data-id="${k}">編輯</button></div>`;
+  };
+  let body;
+  if (sort === 'name') body = `<div class="card">${rows.map(r => row(r, {})).join('')}</div>`;
+  else {
+    // 店家縮排在所屬地點底下；地點依類別或地區分組
+    const kids = {}, tops = [];
+    rows.forEach(r => { if (parentOf(r.p)) (kids[r.p.in] = kids[r.p.in] || []).push(r); else tops.push(r); });
+    const groups = new Map();
+    tops.forEach(r => {
+      const key = sort === 'area' ? r.area[0] : r.p.cat;
+      if (!groups.has(key)) groups.set(key, { label: sort === 'area' ? '📍 ' + r.area[1] : (PICON[r.p.cat] || '📌') + ' ' + (PCATS[r.p.cat] || '其他'), list: [] });
+      groups.get(key).list.push(r);
+    });
+    const opt = sort === 'area' ? { noArea: true } : { noCat: true };
+    body = [...groups.values()].map(g => {
+      const n = g.list.reduce((t, r) => t + 1 + (kids[r.k] || []).length, 0);
+      return `<h2 class="plh">${esc(g.label)}<span class="sub">　${n}</span></h2>
+      <div class="card">${g.list.map(r => row(r, opt) + (kids[r.k] || []).map(c => row(c, { child: true })).join('')).join('')}</div>`;
+    }).join('');
+  }
   return `
   <a class="back" href="#more">‹ 更多</a>
   <h2 style="margin-top:0">📍 地點管理</h2>
   ${glists.length ? `<div class="toolbar" style="justify-content:flex-start">${glistChips()}</div>` : ''}
   <button class="btn block" data-act="placeadd" style="margin-bottom:12px">＋ 新增地點</button>
   <div class="toolbar" style="justify-content:flex-start">${sortChips()}<span style="flex:1"></span>${rows.length ? delBtn('pl') : ''}</div>
-  <div class="card">${rows.map(r => {
-    const { k, p } = r;
-    if (delOn('pl')) return `<div class="lrow selrow" data-sel="${k}">${selMark(k)}<div class="body"><div>${esc(p.name)}</div><div class="meta">${PCATS[p.cat] || ''}</div></div></div>`;
-    const pd = plannedDay(k);
-    return `
-    <div class="lrow"><div class="body" data-act="placeedit" data-id="${k}" style="cursor:pointer">
-      <div>${esc(p.name)}${pd ? `<span class="tag">${pd === '待排' ? '待排' : '已排 ' + pd}</span>` : ''}</div>
-      <div class="meta">${placeTagLine(r)}</div></div>
-      <button class="btn ghost sm" data-act="placeedit" data-id="${k}">編輯</button></div>`;
-  }).join('')}</div>
-  ${delOn('pl') ? delBar('pl') : '<div class="sub" style="text-align:center;margin-top:8px">點名稱可以編輯・地區依座標自動判斷</div>'}`;
+  ${rows.length ? body : '<div class="card"><div class="empty">還沒有地點</div></div>'}
+  ${del ? delBar('pl') : '<div class="sub" style="text-align:center;margin-top:8px">點名稱可以編輯・地區依座標自動判斷・店家放在所屬地點底下</div>'}`;
 }
 function cloudLine() {
   let st = '☁ 尚未設定雲端同步';

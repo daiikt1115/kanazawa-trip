@@ -504,9 +504,17 @@ async function geocode(id) {
 }
 function infoFromUrl(u) {
   const out = { ll: parseLL(u) };
-  const m = u.match(/\/maps\/(?:place|search)\/([^/@?]+)/);
+  const m = u.match(/\/maps\/(?:place|search)\/([^/@?#]+)/);
   if (m) { try { out.name = decodeURIComponent(m[1].replace(/\+/g, ' ')).trim(); } catch (e) {} }
-  if (!out.name) { const q = u.match(/[?&]q=([^&]+)/); if (q && !parseLL(decodeURIComponent(q[1]))) { try { out.name = decodeURIComponent(q[1].replace(/\+/g, ' ')).trim(); } catch (e) {} } }
+  if (!out.name) { const q = u.match(/[?&]q=([^&#]+)/); if (q && !parseLL(decodeURIComponent(q[1]))) { try { out.name = decodeURIComponent(q[1].replace(/\+/g, ' ')).trim(); } catch (e) {} } }
+  // Google 的「店名, 〒郵遞區號 地址」拆成名稱和地址
+  if (out.name) {
+    const i = out.name.search(/[,，]/);
+    if (i > 0) {
+      const rest = out.name.slice(i + 1).replace(/^\s*日本[、,，]?\s*/, '').replace(/〒?\s*\d{3}-?\d{4}\s*/, '').trim();
+      if (/[都道府県市区町村]|丁目|\d/.test(rest)) { out.addr = rest; out.name = out.name.slice(0, i).trim(); }
+    }
+  }
   return out;
 }
 async function autoFillPlace() {
@@ -519,6 +527,7 @@ async function autoFillPlace() {
     let got = [];
     if (info.ll && !$('#p-ll').value.trim()) { $('#p-ll').value = info.ll.join(', '); got.push('座標'); }
     if (info.name && !$('#p-name').value.trim()) { $('#p-name').value = info.name; got.push('名稱'); }
+    if (info.addr && $('#p-addr') && !$('#p-addr').value.trim()) { $('#p-addr').value = info.addr; got.push('地址'); }
     return got;
   };
   let got = apply(infoFromUrl(url));

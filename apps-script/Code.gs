@@ -120,7 +120,75 @@ function resolveUrl(url) {
     }
     break;
   }
+  // 分享店家的短網址常常只有店名沒有座標：再讀一次 Google 地圖頁面，把座標接在網址後面（App 會讀 @緯度,經度）
+  if (!/!3d-?\d+\.\d+!4d-?\d+\.\d+|@-?\d+\.\d+,-?\d+\.\d+/.test(u) && /^https:\/\/(www\.|maps\.)?google\.[a-z.]+\//.test(u)) {
+    try {
+      const page = UrlFetchApp.fetch(u, {
+        followRedirects: true, muteHttpExceptions: true,
+        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36', 'Accept-Language': 'ja,zh-TW;q=0.8,en;q=0.6' }
+      });
+      const ll = llFromHtml(page.getContentText());
+      if (ll) u += (u.indexOf('#') < 0 ? '#' : '') + '@' + ll[0] + ',' + ll[1];
+    } catch (e) {}
+  }
+  // 頁面也讀不到：用網址裡的地址（優先）或店名，請 Google 內建的地圖查詢座標
+  if (!/!3d-?\d+\.\d+!4d-?\d+\.\d+|@-?\d+\.\d+,-?\d+\.\d+/.test(u)) {
+    const ll = geocodeFromUrl(u);
+    if (ll) u += (u.indexOf('#') < 0 ? '#' : '') + '@' + ll[0] + ',' + ll[1];
+  }
   return { ok: true, url: u };
+}
+
+// 網址裡的「店名, 〒郵遞區號 地址」拆成 [店名, 地址]
+function nameAddrFromUrl(u) {
+  let seg = '';
+  const m = u.match(/\/maps\/(?:place|search)\/([^/@?#]+)/) || u.match(/[?&]q=([^&#]+)/);
+  if (!m) return null;
+  try { seg = decodeURIComponent(m[1].replace(/\+/g, ' ')).trim(); } catch (e) { return null; }
+  if (!seg || /^-?\d+\.\d+\s*,\s*-?\d+\.\d+$/.test(seg)) return null;
+  const i = seg.search(/[,，]/);
+  if (i < 0) return [seg, ''];
+  const rest = seg.slice(i + 1).replace(/^\s*日本[、,，]?\s*/, '').replace(/〒?\s*\d{3}-?\d{4}\s*/, '').trim();
+  return /[都道府県市区町村]|丁目|\d/.test(rest) ? [seg.slice(0, i).trim(), rest] : [seg, ''];
+}
+
+function geocodeFromUrl(u) {
+  const na = nameAddrFromUrl(u);
+  if (!na) return null;
+  const tries = [];
+  if (na[1]) tries.push(na[1]);
+  if (na[0]) tries.push(na[0] + ' 金沢');
+  const ok = (la, lo) => la > 20 && la < 46 && lo > 122 && lo < 154;
+  for (let i = 0; i < tries.length; i++) {
+    try {
+      const r = Maps.newGeocoder().setRegion('jp').setLanguage('ja').geocode(tries[i]);
+      if (r && r.status === 'OK' && r.results && r.results.length) {
+        const loc = r.results[0].geometry.location;
+        if (ok(loc.lat, loc.lng)) return [+loc.lat.toFixed(6), +loc.lng.toFixed(6)];
+      }
+    } catch (e) {}
+  }
+  return null;
+}
+
+// 從 Google 地圖頁面的 HTML 找座標，只接受日本附近的值
+function llFromHtml(html) {
+  if (!html) return null;
+  const ok = (la, lo) => la > 20 && la < 46 && lo > 122 && lo < 154;
+  const pats = [
+    /!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/,                         // 店家資料
+    /center=(-?\d+\.\d+)(?:%2C|,)(-?\d+\.\d+)/,                // 預覽圖 meta
+    /\/@(-?\d+\.\d+),(-?\d+\.\d+),\d+(?:\.\d+)?z/,             // 正式網址
+    /\[null,null,(-?\d+\.\d+),(-?\d+\.\d+)\]/                  // 頁面資料裡的座標
+  ];
+  for (let i = 0; i < pats.length; i++) {
+    const m = html.match(pats[i]);
+    if (m && ok(+m[1], +m[2])) return [(+m[1]).toFixed(6) * 1, (+m[2]).toFixed(6) * 1];
+  }
+  // 初始畫面中心：[[[縮放,經度,緯度]
+  const v = html.match(/APP_INITIALIZATION_STATE=\[\[\[(-?\d+\.?\d*),(-?\d+\.\d+),(-?\d+\.\d+)\]/);
+  if (v && ok(+v[3], +v[2])) return [(+v[3]).toFixed(6) * 1, (+v[2]).toFixed(6) * 1];
+  return null;
 }
 
 function getSheet(k) {

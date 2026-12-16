@@ -16,8 +16,8 @@ const TRIP = {
   shareApi: 'https://script.google.com/macros/s/AKfycbzJqZK7tR_vXbRU692DIneKdCOqgq-RoePSbherdXgho3PJD5mD7ZS0Ixh1FoCu9mr-yg/exec', // 1 日圓 = ? 台幣，出發前請在「花費」頁更新
 
   flights: [
-    { label: '去程', no: 'IT294', date: '2026-12-17', from: '高雄', dep: '08:15', to: '小松', arr: '12:15' },
-    { label: '回程', no: 'IT295', date: '2026-12-20', from: '小松', dep: '13:05', to: '高雄', arr: '15:25' }
+    { label: '去程', no: 'IT294', date: '2026-12-17', from: '高雄', dep: '08:05', to: '小松', arr: '12:05' },
+    { label: '回程', no: 'IT295', date: '2026-12-20', from: '小松', dep: '13:05', to: '高雄', arr: '16:00' }
   ],
 
   // 交通資訊（App 會自動加入還沒看過的項目，之後可在 App 內新增、編輯、刪除）
@@ -70,14 +70,14 @@ const TRIP = {
 
   days: [
     { date: '2026-12-17', title: '', items: [
-      { place: 'komatsu', time: '12:15', note: 'IT294 抵達' },
+      { place: 'komatsu', time: '12:05', note: 'IT294 抵達' },
       { name: '機場巴士 → 金澤站西口', place: 'komatsu', note: '1 號乘車處，約 40 分，¥1,400，不收 Suica' }
     ]},
     { date: '2026-12-18', title: '', items: [] },
     { date: '2026-12-19', title: '', items: [] },
     { date: '2026-12-20', title: '', items: [
       { name: '機場巴士 → 小松機場', place: 'stationW', time: '10:00', note: '金澤站西口，¥1,400 現金' },
-      { place: 'komatsu', time: '13:05', note: 'IT295 起飛，15:25 抵達高雄' }
+      { place: 'komatsu', time: '13:05', note: 'IT295 起飛，16:00 抵達高雄' }
     ]}
   ],
 

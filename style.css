@@ -179,3 +179,14 @@ h2.plh { font-size: 15px; margin: 18px 4px 8px; }
 h2.plh .sub { font-weight: 400; }
 .lrow.child { padding-left: 18px; border-left: 2px solid var(--pri-soft); margin-left: 4px; }
 .lrow.child .body > div:first-child { font-size: 14.5px; }
+
+/* 花費頁：直接記帳的表單、匯率狀態 */
+.catchips { display: flex; flex-wrap: wrap; gap: 6px; }
+.catchips .chip { background: #f8f7f0; border: 1px solid var(--line); padding: 7px 13px; }
+.catchips .chip.on { background: var(--pri); color: #fff; border-color: var(--pri); }
+#expform.editing { outline: 2px solid var(--pri); }
+.exp.on { background: var(--pri-soft); border-radius: 10px; }
+.ratebox { display: flex; gap: 8px; align-items: center; }
+.ratebox input { flex: 1; min-width: 0; }
+.ratebox #rate-st { display: flex; gap: 6px; align-items: center; flex: none; }
+.ratebox #rate-st .sub { font-size: 12px; white-space: nowrap; }

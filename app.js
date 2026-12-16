@@ -233,6 +233,7 @@ function render(keepScroll) {
   const [r, arg] = (location.hash.slice(1) || 'home').split('/');
   const fn = (VIEWMODE && !['home', 'plan', 'stay', 'shop', 'pocket'].includes(r)) ? home : (routes[r] || home);
   $('#app').innerHTML = fn(arg);
+  if (r === 'money' && !VIEWMODE) fetchRate(false);
   document.querySelectorAll('.tabbar a').forEach(a => {
     const tab = a.dataset.tab;
     const map = { check: 'home', stay: 'home', food: 'home', map: 'home', list: 'more', places: 'more' };
@@ -794,18 +795,121 @@ function foodPage() {
 
 // ---------- 花費（個人記帳）----------
 const CATS = ['餐飲', '交通', '購物', '門票', '住宿', '其他'];
+// 舊資料只有 yen：視為現金、日幣、金額＝yen、匯率＝目前匯率
+const expPay = e => e.pay === 'card' ? 'card' : 'cash';
+const expCur = e => e.cur === 'TWD' ? 'TWD' : 'JPY';
+const expAmt = e => +(e.amount ?? e.yen) || 0;
+const expRate = e => +e.rate > 0 ? +e.rate : rate;
+const expTWD = e => expCur(e) === 'TWD' ? expAmt(e) : expAmt(e) * expRate(e);
+const expJPY = e => expCur(e) === 'JPY' ? expAmt(e) : expAmt(e) / expRate(e);
+const fmtAmt = (cur, n) => cur === 'TWD' ? twd(n) : yen(n);
+const PAYS = { cash: '現金', card: '信用卡' };
+
+// 匯率：自動（open.er-api）／手動
+let rateMode = LS.get('rateMode', 'auto'), rateAt = LS.get('rateAt', 0), rateBusy = false, rateTry = 0;
+const hm = t => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const rateStatus = () => rateMode === 'manual'
+  ? `<span class="sub">手動</span><button class="btn ghost sm" data-act="rateauto">自動</button>`
+  : `<span class="sub">${rateBusy ? '更新中…' : rateAt ? '自動・更新於 ' + hm(rateAt) : '自動・尚未更新'}</span><button class="btn ghost sm" data-act="ratefetch" title="重新抓匯率">↻</button>`;
+async function fetchRate(force) {
+  if (VIEWMODE || rateBusy || rateMode === 'manual') return;
+  if (!force && rateAt && Date.now() - rateAt < 864e5) return;
+  if (!force && Date.now() - rateTry < 10 * 60e3) return; // 剛失敗過就先不要一直重試
+  if (!navigator.onLine) return;
+  rateBusy = true; rateTry = Date.now(); refreshRateUI();
+  let ok = false;
+  try {
+    const r = await fetch('https://open.er-api.com/v6/latest/JPY', { cache: 'no-store' });
+    const j = await r.json();
+    const v = j && j.rates && +j.rates.TWD;
+    if (v > 0 && rateMode === 'auto') {
+      rate = +v.toFixed(5); rateAt = Date.now();
+      LS.set('rate', rate); LS.set('rateAt', rateAt); ok = true;
+    }
+  } catch (e) { /* 沒網路或抓失敗：沿用上次的匯率，不跳錯誤 */ }
+  rateBusy = false;
+  const onMoney = (location.hash.slice(1) || 'home').split('/')[0] === 'money';
+  // 正在打字或開著視窗時不重畫，只更新匯率欄位和文字
+  const busy = !$('#modal').classList.contains('hidden') || (document.activeElement && document.activeElement.closest && document.activeElement.closest('#app input, #app select'));
+  if (ok && onMoney && !busy) render(true);
+  else {
+    refreshRateUI();
+    if (ok) { const ri = $('#cv-rate'); if (ri && document.activeElement !== ri) ri.value = rate; const c = $('#ef-conv'); if (c) c.textContent = expConvText(); }
+  }
+}
+function refreshRateUI() { const st = $('#rate-st'); if (st) st.innerHTML = rateStatus(); }
+
+// 頁面上的表單狀態（輸入到一半切換按鈕也不會不見）
+const expToday = () => { const t = todayStr(); return t >= TRIP.start && t <= TRIP.end ? t : TRIP.start; };
+const expBlank = () => ({ id: null, date: expToday(), cat: '餐飲', title: '', pay: 'cash', cur: 'JPY', amount: '' });
+ui.exp = expBlank();
+function expConvText() {
+  const f = ui.exp, v = +f.amount || 0, r = f.id ? expRate(expenses.find(x => x.id === f.id) || {}) : rate;
+  if (!v) return '';
+  return f.cur === 'TWD' ? `約 ${yen(v / r)}` : `約 ${twd(v * r)}`;
+}
+function expFormCard() {
+  const f = ui.exp, editing = !!f.id;
+  const dayOpts = plan.days.map(d => `<option value="${d.date}" ${f.date === d.date ? 'selected' : ''}>${md(d.date)}（${wd(d.date)}）</option>`).join('')
+    + (plan.days.some(d => d.date === f.date) ? '' : `<option value="${f.date}" selected>${md(f.date)}</option>`);
+  const seg = (k, opts) => `<div class="seg">${opts.map(([v, t]) => `<button type="button" class="${f[k] === v ? 'on' : ''}" data-act="efset" data-k="${k}" data-v="${v}">${t}</button>`).join('')}</div>`;
+  return `
+  <div class="card ${editing ? 'editing' : ''}" id="expform">
+    <h3>${editing ? '✏️ 編輯這筆' : '記一筆'}</h3>
+    <div class="row2">
+      <div><label>付款</label>${seg('pay', [['cash', '現金'], ['card', '信用卡']])}</div>
+      <div><label>幣別</label>${seg('cur', [['JPY', '日幣'], ['TWD', '台幣']])}</div>
+    </div>
+    <label>金額（${f.cur === 'TWD' ? '台幣' : '日圓'}）</label>
+    <input id="ef-amt" type="number" inputmode="decimal" value="${f.amount}" placeholder="0">
+    <div class="sub" id="ef-conv">${expConvText()}</div>
+    <label>品項</label><input id="ef-title" value="${esc(f.title)}" placeholder="例：大名茶家午餐">
+    <label>類別</label>
+    <div class="catchips">${CATS.map(c => `<button type="button" class="chip ${f.cat === c ? 'on' : ''}" data-act="efset" data-k="cat" data-v="${c}">${c}</button>`).join('')}</div>
+    <label>日期</label><select id="ef-date">${dayOpts}</select>
+    <div class="btns">
+      ${editing ? '<button class="btn ghost" data-act="efcancel">取消編輯</button>' : ''}
+      <button class="btn" data-act="efsave">${editing ? '儲存修改' : '儲存'}</button>
+    </div>
+  </div>`;
+}
+function expSave() {
+  const f = ui.exp, v = +f.amount;
+  if (!v || v <= 0) { toast('請輸入金額'); $('#ef-amt') && $('#ef-amt').focus(); return; }
+  const old = f.id ? expenses.find(x => x.id === f.id) : null;
+  // 新增用目前匯率；編輯舊紀錄沿用那筆當初的匯率
+  const r = old && +old.rate > 0 ? +old.rate : rate;
+  const out = { ...(old || {}), id: f.id || uid(), date: f.date, cat: f.cat, title: f.title.trim(), pay: f.pay, cur: f.cur,
+    amount: v, rate: r, yen: f.cur === 'JPY' ? v : Math.round(v / r), updated: Date.now() };
+  const i = expenses.findIndex(x => x.id === out.id);
+  if (i >= 0) expenses[i] = out; else expenses.push(out);
+  saveExp(); toast(old ? '已更新' : '已記一筆');
+  ui.exp = { ...expBlank(), date: f.date };
+  render(true);
+}
 function moneyPage() {
-  const total = expenses.reduce((s, e) => s + e.yen, 0);
+  const sum = (list, fn) => list.reduce((t, e) => t + fn(e), 0);
+  const totalTWD = sum(expenses, expTWD);
+  const jpyPart = sum(expenses.filter(e => expCur(e) === 'JPY'), expAmt), twdPart = sum(expenses.filter(e => expCur(e) === 'TWD'), expAmt);
+  const payLine = p => {
+    const l = expenses.filter(e => expPay(e) === p);
+    if (!l.length) return '';
+    const j = sum(l.filter(e => expCur(e) === 'JPY'), expAmt), t = sum(l.filter(e => expCur(e) === 'TWD'), expAmt);
+    return `${PAYS[p]} ${[j ? yen(j) : '', t ? twd(t) : ''].filter(Boolean).join(' ＋ ')}`;
+  };
   const byDate = {};
-  expenses.slice().sort((x, y) => (y.date + y.id).localeCompare(x.date + x.id)).forEach(e => (byDate[e.date] = byDate[e.date] || []).push(e));
-  const byCat = CATS.map(c => [c, expenses.filter(e => e.cat === c).reduce((s, e) => s + e.yen, 0)]).filter(([, v]) => v);
+  expenses.slice().sort((x, y) => y.date.localeCompare(x.date) || ((+y.updated || 0) - (+x.updated || 0))).forEach(e => (byDate[e.date] = byDate[e.date] || []).push(e));
+  const byCat = CATS.map(c => [c, sum(expenses.filter(e => e.cat === c), expTWD)]).filter(([, v]) => v);
+  const del = delOn('exp');
   return `${syncBadge()}
   <div class="card">
-    <div class="sub">${me ? esc(whoName(me)) + '的' : '我的'}總花費</div>
-    <div class="big">${yen(total)}</div>
-    <div class="sub">約 ${twd(total * rate)}</div>
-    ${byCat.length ? `<div class="meta">${byCat.map(([c, v]) => `${c} ${yen(v)}`).join('　')}</div>` : ''}
+    <div class="sub">${me ? esc(whoName(me)) + '的' : '我的'}總花費（換成台幣）</div>
+    <div class="big">${twd(totalTWD)}</div>
+    ${expenses.length ? `<div class="meta">日幣 ${yen(jpyPart)}　刷台幣 ${twd(twdPart)}</div>
+    <div class="meta">${[payLine('cash'), payLine('card')].filter(Boolean).join('　/　')}</div>` : ''}
+    ${byCat.length ? `<div class="meta">${byCat.map(([c, v]) => `${c} ${twd(v)}`).join('　')}</div>` : ''}
   </div>
+  ${del ? '' : expFormCard()}
   <div class="card">
     <h3>日圓 ⇄ 台幣</h3>
     <div class="row2">
@@ -813,50 +917,19 @@ function moneyPage() {
       <div><label>台幣</label><input id="cv-twd" type="number" inputmode="decimal" placeholder="${Math.round(1000 * rate)}"></div>
     </div>
     <label>匯率：1 日圓 = ? 台幣</label>
-    <input id="cv-rate" type="number" step="0.0001" inputmode="decimal" value="${rate}">
+    <div class="ratebox"><input id="cv-rate" type="number" step="0.0001" inputmode="decimal" value="${rate}"><span id="rate-st">${rateStatus()}</span></div>
   </div>
-  ${delOn('exp') ? '' : '<button class="btn block" data-act="expadd">＋ 記一筆</button>'}
   ${expenses.length ? `<div class="toolbar" style="margin-top:10px">${delBtn('exp')}</div>` : ''}
   ${Object.keys(byDate).length ? Object.entries(byDate).map(([d, list]) => `
-    <h2>${md(d)}（${wd(d)}）<span class="sub">　${yen(list.reduce((s, e) => s + e.yen, 0))}</span></h2>
-    <div class="card">${list.map(e => `
-      <div class="exp ${delOn('exp') ? 'selrow' : ''}" ${delOn('exp') ? `data-sel="${e.id}"` : `data-act="expedit" data-id="${e.id}"`}>
-        <div style="display:flex;gap:10px;align-items:center">${delOn('exp') ? selMark(e.id) : ''}<div><div>${esc(e.title || e.cat)}</div><div class="meta">${esc(e.cat)}</div></div></div>
-        <div class="r"><b>${yen(e.yen)}</b><div class="meta">${twd(e.yen * rate)}</div></div>
-      </div>`).join('')}</div>`).join('') : '<div class="empty" style="margin-top:12px">還沒有記帳</div>'}
+    <h2>${md(d)}（${wd(d)}）<span class="sub">　${twd(sum(list, expTWD))}</span></h2>
+    <div class="card">${list.map(e => {
+      const c = expCur(e), a = expAmt(e);
+      return `
+      <div class="exp ${del ? 'selrow' : ''} ${ui.exp.id === e.id ? 'on' : ''}" ${del ? `data-sel="${e.id}"` : `data-act="expedit" data-id="${e.id}"`}>
+        <div style="display:flex;gap:10px;align-items:center">${del ? selMark(e.id) : ''}<div><div>${esc(e.title || e.cat)}</div><div class="meta">${esc(e.cat)}・${PAYS[expPay(e)]}</div></div></div>
+        <div class="r"><b>${fmtAmt(c, a)}</b><div class="meta">${c === 'TWD' ? yen(expJPY(e)) : twd(expTWD(e))}</div></div>
+      </div>`; }).join('')}</div>`).join('') : '<div class="empty" style="margin-top:12px">還沒有記帳</div>'}
   ${delBar('exp')}`;
-}
-function expForm(e) {
-  const isNew = !e;
-  const t = todayStr();
-  e = e || { id: uid(), date: t >= TRIP.start && t <= TRIP.end ? t : TRIP.start, cat: '餐飲', title: '', yen: '' };
-  const dayOpts = plan.days.map(d => `<option value="${d.date}" ${e.date === d.date ? 'selected' : ''}>${md(d.date)}（${wd(d.date)}）</option>`).join('')
-    + (plan.days.some(d => d.date === e.date) ? '' : `<option value="${e.date}" selected>${md(e.date)}</option>`);
-  openModal(isNew ? '記一筆' : '編輯花費', `
-    <label>金額（日圓）</label><input id="e-yen" type="number" inputmode="numeric" value="${e.yen}" placeholder="0">
-    <div class="sub" id="e-twd"></div>
-    <label>品項</label><input id="e-title" value="${esc(e.title)}" placeholder="例：大名茶家午餐">
-    <div class="row2">
-      <div><label>日期</label><select id="e-date">${dayOpts}</select></div>
-      <div><label>類別</label><select id="e-cat">${CATS.map(c => `<option ${e.cat === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
-    </div>
-    <div class="btns">
-      ${isNew ? '<button class="btn ghost" data-close>取消</button>' : '<button class="btn ghost" data-close>返回</button>'}
-      <button class="btn" id="e-save">儲存</button>
-    </div>`);
-  const upd = () => { const v = +$('#e-yen').value || 0; $('#e-twd').textContent = v ? `約 ${twd(v * rate)}` : ''; };
-  $('#e-yen').oninput = upd; upd();
-  if (isNew) setTimeout(() => $('#e-yen').focus(), 50);
-  $('#e-save').onclick = () => {
-    const v = +$('#e-yen').value;
-    if (!v || v <= 0) { toast('請輸入金額'); return; }
-    const out = { ...e, yen: v, title: $('#e-title').value.trim(), date: $('#e-date').value, cat: $('#e-cat').value, updated: Date.now() };
-    const i = expenses.findIndex(x => x.id === out.id);
-    if (i >= 0) expenses[i] = out; else expenses.push(out);
-    saveExp(); closeModal(); render();
-  };
-  const del = $('#e-del');
-  if (del) del.onclick = () => { if (confirm('刪除這筆？')) { expenses = expenses.filter(x => x.id !== e.id); markDeleted('expenses', e.id); saveExp(); closeModal(); render(); } };
 }
 
 // ---------- 購物清單 ----------
@@ -1097,7 +1170,7 @@ async function syncState() {
 }
 
 // ---------- 備份全部資料 ----------
-const BACKUP_KEYS = ['plan', 'names', 'me', 'rate', 'checks', 'expenses', 'shop', 'places', 'transport', 'tombs', 'cloud', 'extras', 'glists', 'share'];
+const BACKUP_KEYS = ['plan', 'names', 'me', 'rate', 'rateMode', 'rateAt', 'checks', 'expenses', 'shop', 'places', 'transport', 'tombs', 'cloud', 'extras', 'glists', 'share'];
 async function shareFile(data, fname, title) {
   try {
     const file = new File([data], fname, { type: 'application/json' });
@@ -1587,8 +1660,18 @@ document.addEventListener('click', e => {
       if (s.done && !s.actual) askActual(s); else render(true);
       break;
     }
-    case 'expadd': expForm(); break;
-    case 'expedit': expForm(expenses.find(x => x.id === el.dataset.id)); break;
+    case 'expedit': {
+      const e = expenses.find(x => x.id === el.dataset.id); if (!e) break;
+      ui.exp = { id: e.id, date: e.date, cat: e.cat, title: e.title || '', pay: expPay(e), cur: expCur(e), amount: expAmt(e) };
+      render(true);
+      const fc = $('#expform'); if (fc) fc.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      break;
+    }
+    case 'efset': ui.exp[el.dataset.k] = el.dataset.v; render(true); break;
+    case 'efsave': expSave(); break;
+    case 'efcancel': ui.exp = expBlank(); render(true); break;
+    case 'ratefetch': fetchRate(true); break;
+    case 'rateauto': rateMode = 'auto'; LS.set('rateMode', rateMode); refreshRateUI(); fetchRate(true); break;
     case 'topool': {
       const x = exItems(el.dataset.k).find(y => y.id === el.dataset.id); if (!x) break;
       const it = { id: uid(), who: 'both' };
@@ -1642,6 +1725,7 @@ document.addEventListener('click', e => {
   }
 });
 document.addEventListener('change', e => {
+  if (e.target.id === 'ef-date') ui.exp.date = e.target.value;
   const el = e.target;
   if (el.id === 's-n0' || el.id === 's-n1') {
     names = [$('#s-n0').value.trim() || TRIP.defaultNames[0], $('#s-n1').value.trim() || TRIP.defaultNames[1]];
@@ -1663,7 +1747,14 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('input', e => {
   const id = e.target.id;
-  if (id === 'cv-rate') { const v = +e.target.value; if (v > 0) { rate = v; LS.set('rate', rate); } }
+  if (id === 'cv-rate') {
+    const v = +e.target.value;
+    if (v > 0) { rate = v; LS.set('rate', rate); }
+    if (rateMode !== 'manual') { rateMode = 'manual'; LS.set('rateMode', rateMode); refreshRateUI(); }
+  }
+  if (id === 'ef-amt') { ui.exp.amount = e.target.value; const c = $('#ef-conv'); if (c) c.textContent = expConvText(); }
+  if (id === 'ef-title') ui.exp.title = e.target.value;
+  if (id === 'cv-rate' && $('#ef-conv')) $('#ef-conv').textContent = expConvText();
   if (id === 'cv-jpy' || id === 'cv-rate') { const v = +$('#cv-jpy').value; $('#cv-twd').value = v ? Math.round(v * rate) : ''; }
   if (id === 'cv-twd') { const v = +e.target.value; $('#cv-jpy').value = v ? Math.round(v / rate) : ''; }
 });
